@@ -1,0 +1,4 @@
+image,prompt,negative_prompt,mode,provider_id,aspect_ratio,preset,native_duration_ms,seed,export_preset
+images/scene01.jpg,"A gentle summer breeze moves the leaves, slow handheld camera, natural daylight",flickering,i2v,auto,9:16,draft,,101,shorts1080
+images/scene02.png,"A bicycle passes slowly along the village road, realistic motion",,i2v,auto,9:16,draft,,102,shorts1080
+images/scene03.webp,"Rain falls onto an old tiled roof, cinematic close-up",,i2v,auto,9:16,draft,,103,shorts1080

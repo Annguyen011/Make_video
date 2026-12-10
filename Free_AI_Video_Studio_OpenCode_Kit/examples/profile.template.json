@@ -1,0 +1,21 @@
+{
+  "template_only": true,
+  "enabled": false,
+  "profile_id": "wan22_5b_i2v_verified_after_setup",
+  "provider_id": "comfy.wan22.5b",
+  "mode": "i2v",
+  "graph_sha256": null,
+  "runtime_revision": null,
+  "model_revision": null,
+  "license_reference": null,
+  "required_node_classes": [],
+  "model_files": [],
+  "native_presets": [],
+  "bindings": {
+    "positive_prompt": {"node_id": null, "input_name": null, "value_type": "string"},
+    "image": {"node_id": null, "input_name": null, "value_type": "string"},
+    "seed": {"node_id": null, "input_name": null, "value_type": "integer"}
+  },
+  "output_node_ids": [],
+  "notes": "Template only. Replace with mappings from a real exported API-format workflow and verify on your ComfyUI instance. Do not enable or submit this template."
+}

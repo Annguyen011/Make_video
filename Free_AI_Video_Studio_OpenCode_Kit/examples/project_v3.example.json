@@ -1,0 +1,13 @@
+{
+  "schema_version": 3,
+  "title": "Một ngày năm 2003",
+  "free_only": true,
+  "publish": false,
+  "export": {"aspect_ratio": "9:16", "width": 1080, "height": 1920, "fps": 30, "music_mode": "none", "subtitles": true},
+  "scenes": [
+    {"name": "Cảnh 1", "mode": "t2v", "prompt": "A quiet Vietnamese village at dawn in 2003, gentle camera movement", "duration_ms": 5000, "provider": "auto", "narration_text": "Ngày ấy, chúng ta thức dậy cùng tiếng gà gáy."},
+    {"name": "Cảnh 2", "mode": "auto_i2v", "prompt": "Vietnamese countryside in 2003, vintage realism", "image_prompt": "A small village grocery shop in Vietnam in 2003", "motion_prompt": "A slow handheld camera moves past the shop, leaves sway gently", "duration_ms": 5000, "provider": "auto"},
+    {"name": "Cảnh 3", "mode": "i2v", "prompt": "Slow dolly forward, natural wind in rice fields", "assets": {"start_image": ["media/scene03.jpg"]}, "duration_ms": 5000, "provider": "auto"},
+    {"name": "Cảnh 4", "mode": "motion_transfer", "prompt": "Natural walking motion, consistent subject and environment", "assets": {"subject_image": ["media/subject.png"], "motion_video": ["media/authorized_motion.mp4"]}, "duration_ms": 5000, "provider": "auto"}
+  ]
+}
