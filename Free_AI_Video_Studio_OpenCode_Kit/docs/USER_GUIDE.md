@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng – Free AI Video Studio V3
+# Hướng dẫn sử dụng – Free AI Video Studio V4
 
 ## 1. Khởi động lần đầu
 
@@ -7,6 +7,8 @@
 3. Trang **Tổng quan** kiểm tra môi trường, thống kê hàng đợi/thư viện và có nút đi nhanh tới Tạo video.
    - Chưa kết nối ComfyUI hoặc chưa có workflow: app nói rõ trạng thái; bạn vẫn **import và ghép video** được.
    - Muốn có AI thật: mở **AI Models**, chạy ComfyUI riêng, nhập URL, nạp workflow profile đã xác minh.
+   - Nếu ComfyUI báo `Torch not compiled with CUDA enabled`, ứng dụng thử lại một lần với `--cpu`;
+     ComfyUI có thể khởi động nhưng sinh model trên CPU rất chậm.
 4. Dữ liệu nằm trong workspace (mặc định `~/.local/share/free-ai-video-studio`). Có thể đổi bằng
    `FREE_VIDEO_STUDIO_WORKSPACE`.
 
@@ -37,8 +39,11 @@
 
 ## 4. Dự án nhiều cảnh
 
-- Chuẩn bị file project JSON theo `examples/project_v3.example.json` và media tương đối trong một thư mục.
-- **Dự án** → Import JSON → chọn thư mục media.
+- Trong **Dự án**, chọn **Tạo dự án**, nhập tên dự án và prompt cảnh đầu tiên. App lưu một draft
+  AUTO I2V; không cần ảnh đầu vào vì chế độ này tạo ảnh từ prompt. Muốn chạy, hãy cấu hình profile
+  T2I và workflow video tương thích trong **AI Models**.
+- Hoặc chuẩn bị file project JSON theo `examples/project_v3.example.json` và media tương đối trong
+  một thư mục; chọn **Import JSON** rồi chọn thư mục media.
 - Xem danh sách cảnh; chọn cảnh và sửa prompt (tạo revision). Task cũ của cảnh đó và task phụ thuộc
   bị hủy; task của cảnh khác được giữ; output cũ không bị xóa.
 - **Chạy toàn bộ** → DAG: sinh ảnh/video từng cảnh → narration/subtitle (nếu có) → compose → QA → export.

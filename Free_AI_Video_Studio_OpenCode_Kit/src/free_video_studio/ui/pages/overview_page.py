@@ -18,6 +18,7 @@ from ...domain.models import ACTIVE_TASK_STATES, TaskState
 from ..context import AppContext
 from ..qt_utils import safe_callback
 from ..workers import run_async
+from ..components import GuidancePanel
 from .common import show_error
 
 
@@ -34,17 +35,33 @@ class OverviewPage(QWidget):
         layout.addWidget(title)
 
         intro = QLabel(
-            "Tạo video, theo dõi tiến độ và mở kết quả trong cùng một không gian làm việc."
+            "Bắt đầu từ ý tưởng, theo dõi tác vụ và tiếp tục chỉnh sửa trong một nơi."
         )
         intro.setObjectName("muted")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
+        self.guidance = GuidancePanel(
+            "Bắt đầu sáng tạo",
+            "Nhập prompt để tạo video, hoặc dùng ảnh và clip có sẵn để dựng video local.",
+            action_text="Tạo video",
+            action=lambda: self._go("create"),
+        )
+        layout.addWidget(self.guidance)
+
         actions = QHBoxLayout()
-        self.create_btn = QPushButton("＋  Tạo video mới")
+        self.create_btn = QPushButton("Tạo video")
         self.create_btn.clicked.connect(lambda: self._go("create"))
         actions.addWidget(self.create_btn)
-        self.library_btn = QPushButton("Mở thư viện")
+        self.image_btn = QPushButton("Tạo ảnh")
+        self.image_btn.setObjectName("secondary")
+        self.image_btn.clicked.connect(lambda: self._go("image"))
+        actions.addWidget(self.image_btn)
+        self.compose_btn = QPushButton("Ghép video")
+        self.compose_btn.setObjectName("secondary")
+        self.compose_btn.clicked.connect(lambda: self._go("compose"))
+        actions.addWidget(self.compose_btn)
+        self.library_btn = QPushButton("Thư viện")
         self.library_btn.setObjectName("secondary")
         self.library_btn.clicked.connect(lambda: self._go("library"))
         actions.addWidget(self.library_btn)
@@ -52,9 +69,9 @@ class OverviewPage(QWidget):
         layout.addLayout(actions)
 
         metrics = QHBoxLayout()
-        self.active_value = self._metric(metrics, "Đang xử lý")
-        self.waiting_value = self._metric(metrics, "Trong hàng đợi")
-        self.video_value = self._metric(metrics, "Video trong thư viện")
+        self.active_value = self._metric(metrics, "Đang xử lý · 300 tác vụ gần nhất")
+        self.waiting_value = self._metric(metrics, "Đang chờ · 300 tác vụ gần nhất")
+        self.video_value = self._metric(metrics, "Video · tối đa 300 gần nhất")
         layout.addLayout(metrics)
 
         self.status_box = QGroupBox("Tình trạng hệ thống")
@@ -146,6 +163,16 @@ class OverviewPage(QWidget):
             ]
             lines.extend("• " + warning for warning in report.warnings)
             self.status_label.setText("\n".join(lines))
+            if report.engine.reachable:
+                self._set_engine_guidance(
+                    "ComfyUI đang phản hồi",
+                    "Kết nối engine chưa xác nhận model và workflow tạo video. Mở AI Engine để xem bước thiết lập còn thiếu.",
+                )
+            else:
+                self._set_engine_guidance(
+                    "AI Engine chưa kết nối",
+                    "Bạn vẫn có thể ghép clip bằng FFmpeg. Để tạo video AI, kiểm tra ComfyUI và workflow trong AI Engine.",
+                )
 
         self._worker = run_async(
             check_environment,
@@ -159,3 +186,9 @@ class OverviewPage(QWidget):
                 ),
             ),
         )
+
+    def _set_engine_guidance(self, title: str, body: str) -> None:
+        self.guidance.set_content(title, body)
+        self.guidance.action_button.setText("Mở AI Engine")
+        self.guidance.action_button.clicked.disconnect()
+        self.guidance.action_button.clicked.connect(lambda: self._go("providers"))

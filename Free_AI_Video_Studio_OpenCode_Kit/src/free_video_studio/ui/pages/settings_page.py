@@ -36,7 +36,9 @@ class SettingsPage(QWidget):
         )
         form.addRow("Thư mục dữ liệu", self.workspace_label)
         self.theme = QComboBox()
-        self.theme.addItems(["dark", "light"])
+        self.theme.addItem("Tối", "dark")
+        self.theme.addItem("Sáng", "light")
+        self.theme.addItem("Theo giao diện hệ thống", "system")
         form.addRow("Giao diện", self.theme)
         self.ffmpeg_edit = QLineEdit(ctx.config.ffmpeg_path)
         form.addRow("FFmpeg", self.ffmpeg_edit)
@@ -73,14 +75,16 @@ class SettingsPage(QWidget):
 
     def _load(self) -> None:
         with self.ctx.db.session() as session:
-            self.theme.setCurrentText(str(get_setting(session, "theme", "dark")))
+            theme = str(get_setting(session, "theme", "dark"))
+            theme_index = self.theme.findData(theme)
+            self.theme.setCurrentIndex(theme_index if theme_index >= 0 else 0)
             self.ffmpeg_edit.setText(str(get_setting(session, "ffmpeg_path", self.ctx.config.ffmpeg_path)))
             self.ffprobe_edit.setText(str(get_setting(session, "ffprobe_path", self.ctx.config.ffprobe_path)))
             self.log_retention.setText(str(get_setting(session, "log_retention", 5)))
 
     def save(self) -> None:
         with self.ctx.db.session() as session:
-            set_setting(session, "theme", self.theme.currentText())
+            set_setting(session, "theme", self.theme.currentData())
             set_setting(session, "ffmpeg_path", self.ffmpeg_edit.text().strip() or "ffmpeg")
             set_setting(session, "ffprobe_path", self.ffprobe_edit.text().strip() or "ffprobe")
             try:
@@ -88,4 +92,7 @@ class SettingsPage(QWidget):
             except ValueError:
                 retention = 5
             set_setting(session, "log_retention", retention)
-        self.note.setText("Đã lưu. Áp dụng khi khởi động lại app.")
+        apply_theme = self.ctx.extras.get("apply_theme")
+        if callable(apply_theme):
+            apply_theme(str(self.theme.currentData()))
+        self.note.setText("Đã lưu cài đặt và áp dụng giao diện ngay.")

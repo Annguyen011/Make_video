@@ -94,11 +94,9 @@ class AssetPicker(QWidget):
         self.preview: QLabel | None = None
         if "image" in kinds:
             self.preview = QLabel("Ảnh")
+            self.preview.setObjectName("assetThumb")
             self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.preview.setFixedSize(52, 44)
-            self.preview.setStyleSheet(
-                "background:#101116;border:1px solid #2c3038;border-radius:6px;"
-            )
             layout.addWidget(self.preview)
         self.name = QLabel("Chưa chọn")
         self.name.setMinimumWidth(0)
@@ -197,9 +195,9 @@ class AssetPicker(QWidget):
 class ImagePreview(QLabel):
     def __init__(self, text: str = "Chưa có") -> None:
         super().__init__(text)
+        self.setObjectName("mediaPreview")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(220, 160)
-        self.setStyleSheet("background:#101116;border:1px solid #2c3038;border-radius:8px;")
         self.setWordWrap(True)
 
     def show_path(self, path: Path | None) -> None:

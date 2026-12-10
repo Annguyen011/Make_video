@@ -17,7 +17,7 @@ hàng đợi tác vụ, lồng tiếng/phụ đề, ghép clip và xuất MP4.
 - **Contracts V3**: ProjectInput/SceneInput/SpeechRequest/TaskSpec/ProviderCapabilities/AssetManifest (Pydantic strict).
 - **Providers**: ComfyUI HTTP adapter thật (system_stats, upload, prompt, history, queue, view) + workflow profile registry có hash/allowlist/license; VieNeu-TTS adapter qua subprocess JSONL; Google Flow manual handoff; official Google API bị loại khỏi FREE_ONLY.
 - **Ứng dụng**: project/scene revision + invalidation chọn lọc, batch CSV/JSON, voice consent + clone profile, thư viện asset, ghép video, hàng đợi, handoff package, export bundle.
-- **Giao diện**: trang Tổng quan, form tạo theo bước, thumbnail ảnh tham chiếu, trạng thái hàng đợi tiếng Việt và 12 khu vực chức năng.
+- **Giao diện**: shell điều hướng có nhóm/thu gọn, tìm nhanh `Ctrl+K`, theme tối/sáng/theo hệ thống, hướng dẫn theo trạng thái, form tạo theo bước và 13 khu vực chức năng.
 
 ## Yêu cầu
 
@@ -50,8 +50,11 @@ Cấu hình qua biến môi trường (xem `.env.example`) hoặc trang Cài đ�
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/unit -q
 ```
 
-Kết quả kiểm thử và các giới hạn được ghi trong `IMPLEMENTATION_STATUS.md`. Bộ unit test hiện có
-162 bài. Test AI thật cần engine/GPU riêng; nếu chưa có engine, không đánh dấu là đã xác minh.
+Kết quả kiểm thử và các giới hạn được ghi trong `IMPLEMENTATION_STATUS.md`. Test AI thật cần
+engine/GPU riêng; nếu chưa có engine, không đánh dấu là đã xác minh.
+
+Tài liệu UI: `docs/UI_DESIGN_SYSTEM_V4.md` và `docs/UX_GUIDELINES_V4.md`. Các hướng dẫn ghi rõ
+phần đã triển khai và phần redesign còn lại.
 
 ## Chính sách FREE_ONLY
 

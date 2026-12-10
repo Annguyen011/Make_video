@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import socket
 from pathlib import Path
 
@@ -23,7 +24,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...application.comfy_manager import ComfyProcessManager, resolve_python_for_comfy
+from ...application.comfy_manager import (
+    ComfyProcessManager,
+    parse_comfy_command,
+    resolve_python_for_comfy,
+)
 from ...application.environment import EngineStatus, check_engine
 from ...infrastructure.db.repositories import get_setting, set_setting
 from ..context import AppContext
@@ -40,10 +45,12 @@ class ProvidersPage(QWidget):
         self._connection_check_pending = False
         self._engine_reachable: bool | None = None
         self._profile_count = 0
+        self._cpu_retry_pending = False
         self._comfy_manager = ComfyProcessManager(self)
         self._comfy_manager.log_line.connect(self._append_comfy_log)
         self._comfy_manager.state_changed.connect(self._on_comfy_state)
         self._comfy_manager.ready_changed.connect(self._on_comfy_ready)
+        self._comfy_manager.process.finished.connect(self._retry_cpu_mode)
         self._comfy_process = self._comfy_manager.process  # compat for main window
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
@@ -85,7 +92,8 @@ class ProvidersPage(QWidget):
         status_layout = QVBoxLayout(self.status_card)
         status_layout.setContentsMargins(12, 10, 12, 10)
         self.status_badge = QLabel("● Chưa kiểm tra")
-        self.status_badge.setObjectName("statusNeutral")
+        self.status_badge.setObjectName("statusBadge")
+        self.status_badge.setProperty("state", "neutral")
         self.status_detail = QLabel("Nhập URL ComfyUI rồi bấm Kiểm tra kết nối.")
         self.status_detail.setWordWrap(True)
         self.status_detail.setObjectName("muted")
@@ -171,7 +179,9 @@ class ProvidersPage(QWidget):
 
         cmd_row = QHBoxLayout()
         self.comfy_cmd_edit = QLineEdit()
-        self.comfy_cmd_edit.setPlaceholderText("Lệnh chạy, vd: python main.py --listen 127.0.0.1 --port 8188")
+        self.comfy_cmd_edit.setPlaceholderText(
+            "python main.py --listen 127.0.0.1 --port 8188 [--cpu]"
+        )
         self.run_comfy_btn = QPushButton("Chạy ComfyUI (trong app)")
         self.run_comfy_btn.clicked.connect(self.start_comfy)
         self.stop_comfy_btn = QPushButton("Dừng")
@@ -195,6 +205,7 @@ class ProvidersPage(QWidget):
         run_layout.addWidget(self.comfy_log)
         run_hint = QLabel(
             "Chọn thư mục có main.py rồi bấm Chạy. Ứng dụng không tự tải model. "
+            "Có thể thêm cờ ComfyUI như --cpu vào lệnh nếu PyTorch không có CUDA. "
             "Bạn cũng có thể chạy ComfyUI bên ngoài và dùng Kiểm tra kết nối."
         )
         run_hint.setObjectName("muted")
@@ -276,16 +287,18 @@ class ProvidersPage(QWidget):
         return url
 
     def _set_status(self, state: str, text: str) -> None:
-        # state: ok | bad | warn | neutral
-        colors = {
-            "ok": ("#1f8f5f", "ComfyUI ĐANG CHẠY"),
-            "bad": ("#c45a5a", "Chưa kết nối"),
-            "warn": ("#d29a3a", "Cần kiểm tra"),
-            "neutral": ("#8a93a3", "Chưa kiểm tra"),
+        labels = {
+            "ok": "ComfyUI ĐANG CHẠY",
+            "bad": "Chưa kết nối",
+            "warn": "Cần kiểm tra",
+            "neutral": "Chưa kiểm tra",
         }
-        color, label = colors.get(state, colors["neutral"])
+        state = state if state in labels else "neutral"
+        label = labels[state]
         self.status_badge.setText(f"● {label}")
-        self.status_badge.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 14px;")
+        self.status_badge.setProperty("state", state)
+        self.status_badge.style().unpolish(self.status_badge)
+        self.status_badge.style().polish(self.status_badge)
         self.status_detail.setText(text)
 
     def _sync_default_comfy_cmd(self) -> None:
@@ -313,6 +326,44 @@ class ProvidersPage(QWidget):
         text = text.rstrip()
         if text:
             self.comfy_log.appendPlainText(text)
+        if (
+            "Torch not compiled with CUDA enabled" not in text
+            or self._engine_reachable is True
+        ):
+            return
+        try:
+            args = parse_comfy_command(self.comfy_cmd_edit.text())
+        except ValueError as exc:
+            self._set_status("bad", f"PyTorch không có CUDA; lệnh ComfyUI cũng chưa hợp lệ: {exc}")
+            return
+        if "--cpu" in args:
+            self._set_status(
+                "bad",
+                "ComfyUI vẫn không khởi động dù đã bật --cpu. Xem log để biết lỗi tiếp theo.",
+            )
+            return
+        command = self.comfy_cmd_edit.text().strip()
+        self.comfy_cmd_edit.setText(f"{command} --cpu".strip())
+        self._cpu_retry_pending = True
+        self.next_step_label.setText(
+            "PyTorch của ComfyUI không có CUDA. Ứng dụng sẽ thử khởi động lại bằng --cpu; "
+            "xử lý model trên CPU có thể rất chậm."
+        )
+        self._set_status(
+            "warn",
+            "Đã phát hiện PyTorch CPU-only; đang chuẩn bị thử lại ComfyUI với cờ --cpu.",
+        )
+
+    def _retry_cpu_mode(self, exit_code: int, _exit_status) -> None:
+        if not self._cpu_retry_pending:
+            return
+        self._cpu_retry_pending = False
+        if exit_code != 1 or self._comfy_manager.shutting_down:
+            return
+        self.comfy_log.appendPlainText(
+            "[app] Thử khởi động lại ComfyUI một lần ở chế độ CPU (--cpu)."
+        )
+        QTimer.singleShot(0, self.start_comfy)
 
     def start_comfy(self) -> None:
         comfy_dir_text = self.comfy_dir_edit.text().strip()
@@ -340,15 +391,17 @@ class ProvidersPage(QWidget):
 
         python_exe = resolve_python_for_comfy(comfy_dir)
         try:
+            extra_args = parse_comfy_command(self.comfy_cmd_edit.text())
+            self._engine_reachable = None
             self._comfy_manager.start(
                 comfy_dir=comfy_dir,
                 host=host,
                 port=port,
                 python_exe=python_exe,
-                extra_args=None,
+                extra_args=extra_args,
                 target_url=url,
             )
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             self._set_status("bad", f"Không chạy được ComfyUI: {exc}")
             return
         self.run_comfy_btn.setEnabled(False)
@@ -470,7 +523,14 @@ class ProvidersPage(QWidget):
 
         parsed = urlparse(url)
         port = parsed.port or 8188
-        cmd = f"python main.py --listen 127.0.0.1 --port {port}"
+        try:
+            extra_args = parse_comfy_command(self.comfy_cmd_edit.text())
+        except ValueError as exc:
+            self._set_status("bad", f"Lệnh ComfyUI không hợp lệ: {exc}")
+            return
+        cmd = shlex.join(
+            ["python", "main.py", "--listen", "127.0.0.1", "--port", str(port), *extra_args]
+        )
         QApplication.clipboard().setText(cmd)
         self.conn_label.setText(
             f"Đã copy lệnh chạy ComfyUI (port {port}). Hãy chạy lệnh này trong thư mục ComfyUI, rồi bấm Kiểm tra kết nối."

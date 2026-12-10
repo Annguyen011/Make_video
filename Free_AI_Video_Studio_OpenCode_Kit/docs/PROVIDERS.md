@@ -1,13 +1,13 @@
 # Providers
 
-Kiểm tra lại: **2026-12-09**. Không có tuyên bố nào từng provider được coi là đã chạy thật nếu chưa có bằng chứng.
+Kiểm tra lại: **2026-12-10**. Không có tuyên bố nào từng provider được coi là đã chạy thật nếu chưa có bằng chứng.
 Mọi model/API/quota đều có thể thay đổi; đọc tài liệu chính thức trước khi bật.
 
 ## Trạng thái trên máy phát triển hiện tại
 
 | Provider/profile | Vai trò | Trạng thái thực tế |
 |---|---|---|
-| ComfyUI HTTP adapter | image/video local | Code + mock HTTP tests PASS. **Không có ComfyUI server** ở `127.0.0.1:8188` → chưa chạy generation thật. |
+| ComfyUI HTTP adapter | image/video local | Code + mock HTTP tests PASS. ComfyUI cài local nhưng lần khởi chạy quan sát được thất bại do PyTorch CPU-only; chưa xác nhận server/generation thật. |
 | Workflow profiles | graph đã xác minh | **Chưa có profile nào**. `workflows/` chỉ có README hướng dẫn. Không tạo graph giả. |
 | Wan2.2 TI2V 5B / I2V 14B / VACE / LTX | video AI | Chưa tải weights, chưa có GPU NVIDIA trên máy này → BLOCKED_REAL_ENGINE. |
 | VieNeu-TTS local | giọng Việt/clone | Adapter + protocol có test với worker giả. SDK/model chưa cài → chưa có giọng thật. |
@@ -16,7 +16,11 @@ Mọi model/API/quota đều có thể thay đổi; đọc tài liệu chính th
 | Manual import | ảnh/video/audio | Hoạt động thật (FFmpeg/Pillow). |
 | test.fake | test only | Chỉ trong `tests/fixtures`, không xuất hiện ở UI production. |
 
-Quan sát phần cứng: Linux, không phát hiện GPU qua `nvidia-smi`, ~15 GiB RAM, Python 3.11.16, FFmpeg 8.1.2.
+Quan sát phần cứng: Linux, không phát hiện GPU qua `nvidia-smi`, ~15 GiB RAM, Python 3.11.16, FFmpeg 8.1.2. ComfyUI venv hiện có `torch 2.15.0+cpu` (`torch.version.cuda=None`; `torch.cuda.is_available()=False`).
+
+Khi log có `Torch not compiled with CUDA enabled`, ComfyUI đang chọn CUDA dù PyTorch chỉ có CPU. Trang AI Models thử lại đúng một lần với `--cpu`; ComfyUI hỗ trợ cờ này, nhưng sinh model trên CPU có thể rất chậm. Việc server khởi động không chứng minh đã có workflow/model tương thích.
+
+Khi đóng ứng dụng, process ComfyUI do ứng dụng khởi chạy sẽ được terminate rồi kill nếu cần. Một ComfyUI người dùng tự chạy bên ngoài ứng dụng sẽ không bị đóng.
 
 ## ComfyUI (local hoặc máy do người dùng quản lý)
 

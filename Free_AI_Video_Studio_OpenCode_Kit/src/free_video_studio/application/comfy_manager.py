@@ -55,6 +55,43 @@ def build_comfy_args(*, host: str, port: int, extra_args: list[str] | None = Non
     return args
 
 
+def parse_comfy_command(command: str) -> list[str]:
+    """Extract ComfyUI flags from the editable command without invoking a shell."""
+    try:
+        parts = shlex.split(command)
+    except ValueError as exc:
+        raise ValueError(f"Cú pháp lệnh ComfyUI không hợp lệ: {exc}") from exc
+    if not parts:
+        return []
+
+    script_index = next(
+        (index for index, part in enumerate(parts) if Path(part).name == "main.py"),
+        None,
+    )
+    if script_index is None:
+        if not parts[0].startswith("-"):
+            raise ValueError("Lệnh cần có dạng `python main.py [các cờ ComfyUI]`.")
+        command_args = parts
+    else:
+        command_args = parts[script_index + 1 :]
+
+    result: list[str] = []
+    index = 0
+    while index < len(command_args):
+        arg = command_args[index]
+        if arg in ("--listen", "--port"):
+            if index + 1 >= len(command_args) or command_args[index + 1].startswith("--"):
+                raise ValueError(f"{arg} cần một giá trị.")
+            index += 2
+            continue
+        if arg.startswith("--listen=") or arg.startswith("--port="):
+            index += 1
+            continue
+        result.append(arg)
+        index += 1
+    return result
+
+
 @dataclass
 class ComfyProcessState:
     running: bool = False
@@ -103,6 +140,7 @@ class ComfyProcessManager(QObject):
         self._readiness_timer.timeout.connect(self._poll_readiness)
         self._readiness_attempts = 0
         self._max_readiness_attempts = 40  # ~60s
+        self._shutting_down = False
 
     @property
     def process(self) -> QProcess:
@@ -113,6 +151,10 @@ class ComfyProcessManager(QObject):
 
     def is_running(self) -> bool:
         return self._proc.state() != QProcess.ProcessState.NotRunning
+
+    @property
+    def shutting_down(self) -> bool:
+        return self._shutting_down
 
     def _append_log(self, line: str) -> None:
         line = line.rstrip("\n")
@@ -172,6 +214,8 @@ class ComfyProcessManager(QObject):
         extra_args: list[str] | None = None,
         target_url: str | None = None,
     ) -> ComfyProcessState:
+        if self._shutting_down:
+            raise RuntimeError("ComfyUI process manager đã shutdown.")
         if self.is_running():
             self._append_log("[app] ComfyUI do app quản lý đang chạy; không start thêm.")
             return self._state
@@ -267,9 +311,15 @@ class ComfyProcessManager(QObject):
         if not self._proc.waitForFinished(timeout_ms):
             self._append_log("[app] ComfyUI không thoát kịp, kill...")
             self._proc.kill()
-            self._proc.waitForFinished(2000)
+            if not self._proc.waitForFinished(2000):
+                message = "Không dừng được process ComfyUI do app quản lý."
+                self._state.last_error = message
+                self._append_log(f"[app] LỖI: {message}")
 
     def shutdown(self) -> None:
         """Called on app exit; only stops app-owned process."""
+        self._shutting_down = True
+        self._target_url = None
+        self._readiness_timer.stop()
         if self.is_running() and self._state.started_by_app:
             self.stop()

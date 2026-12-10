@@ -26,6 +26,7 @@ from ...domain.errors import StudioError
 from ...domain.models import AssetRole, AudioMode, VisualMode
 from ...domain.scene import ALLOWED_ROLES, SceneInput
 from ..context import AppContext
+from ..components import GuidancePanel
 from .common import AssetPicker, show_error
 
 MODE_LABELS = {
@@ -166,6 +167,14 @@ class CreatePage(QWidget):
         voice_form.addRow("Giọng", self.voice_profile)
         layout.addWidget(self.voice_box)
 
+        self.guidance = GuidancePanel(
+            "Kiểm tra trước khi tạo",
+            "Chọn chế độ và nhập prompt. T2V không yêu cầu ảnh; ảnh tham chiếu luôn là tùy chọn nếu workflow hỗ trợ.",
+            action_text="Thiết lập AI Engine",
+            action=self._open_providers,
+        )
+        layout.addWidget(self.guidance)
+
         buttons = QHBoxLayout()
         self.generate = QPushButton("Tạo video")
         self.generate.setToolTip("Xếp các bước tạo video vào hàng đợi")
@@ -195,6 +204,9 @@ class CreatePage(QWidget):
             self.generate.setEnabled(False)
             self.status.setText("Chưa khởi tạo dịch vụ.")
             return
+        previous_video_provider = self.provider.currentData()
+        previous_voice_profile = self.voice_profile.currentData()
+        capabilities = services.providers.all_capabilities()
         video_supported = services.providers.supported_video_modes()
         previous_image_provider = self.image_provider.currentData()
         self.image_provider.clear()
@@ -225,20 +237,29 @@ class CreatePage(QWidget):
             mode_ready = mode in video_supported and self.image_provider.count() > 0
         self.generate.setEnabled(mode_ready)
         self.auto_image_box.setVisible(mode == VisualMode.AUTO_I2V)
+        local_only = mode == VisualMode.I2V and not any(
+            caps.provider_id != "local.slideshow" and mode in caps.modes
+            for caps in capabilities
+        )
         if mode_ready:
             self.generate.setToolTip("Xếp các task cần thiết vào hàng đợi")
         else:
             self.generate.setToolTip(
                 "Chưa có engine đã xác minh cho chế độ này. Mở AI Models để thiết lập."
             )
-        if mode == VisualMode.AUTO_I2V and mode not in video_supported:
-            self.status.setText(
-                "Chưa có workflow video AUTO I2V sẵn sàng. Kết nối ComfyUI và nạp workflow đã xác minh trong AI Models."
-            )
-        elif mode == VisualMode.AUTO_I2V and self.image_provider.count() == 0:
-            self.status.setText(
-                "Chưa có engine T2I sẵn sàng để tạo ảnh từ prompt. Nạp profile tạo ảnh trong AI Models."
-            )
+        if mode == VisualMode.AUTO_I2V:
+            missing_steps = []
+            if self.image_provider.count() == 0:
+                missing_steps.append("nạp profile tạo ảnh T2I")
+            if mode not in video_supported:
+                missing_steps.append("nạp workflow video AUTO I2V đã xác minh")
+            if missing_steps:
+                self.status.setText(
+                    "Ảnh đầu vào không bắt buộc; app sẽ tạo ảnh từ prompt. "
+                    "Để chạy, hãy " + " và ".join(missing_steps) + " trong AI Models."
+                )
+            else:
+                self.status.setText("")
         elif mode not in supported:
             if mode == VisualMode.I2V:
                 self.status.setText(
@@ -249,26 +270,48 @@ class CreatePage(QWidget):
                     "Chế độ này cần engine AI (ComfyUI). Mở AI Models để kết nối, hoặc dùng Ảnh → Video để tạo video local ngay."
                 )
         else:
-            local = mode == VisualMode.I2V and not any(
-                caps.provider_id != "local.slideshow" and mode in caps.modes
-                for caps in services.providers.all_capabilities()
-            )
-            if local:
+            if local_only:
                 self.status.setText(
                     "Đang dùng chế độ local (FFmpeg Ken Burns, không AI). Để tạo AI thật, kết nối ComfyUI trong AI Models."
                 )
             else:
                 self.status.setText("")
+        if mode == VisualMode.I2V and mode_ready and local_only:
+            self.guidance.set_content(
+                "Có thể tạo video local",
+                "Chế độ này dùng FFmpeg tạo chuyển động Ken Burns, không phải sinh video bằng AI. Ảnh đầu vào là bắt buộc.",
+            )
+            self.guidance.action_button.setVisible(False)
+        elif mode_ready:
+            self.guidance.set_content(
+                "Chế độ đã sẵn sàng",
+                "Kiểm tra prompt và các tệp đầu vào. Ảnh không bắt buộc cho T2V; video AI chỉ được tạo khi có workflow phù hợp.",
+            )
+            self.guidance.action_button.setVisible(False)
+        else:
+            self.guidance.set_content(
+                "Chưa thể tạo bằng chế độ này",
+                self.status.text() or "Chưa có workflow đã xác minh cho chế độ đang chọn.",
+            )
+            self.guidance.action_button.setVisible(True)
         self.provider.clear()
         self.provider.addItem("Tự động chọn engine phù hợp", "auto")
-        for caps in services.providers.all_capabilities():
+        for caps in capabilities:
             if mode in caps.modes:
                 self.provider.addItem(caps.provider_id, caps.provider_id)
+        if previous_video_provider:
+            index = self.provider.findData(previous_video_provider)
+            if index >= 0:
+                self.provider.setCurrentIndex(index)
         self.voice_profile.clear()
         self.voice_profile.addItem("Không dùng", None)
         for profile in services.voice.list_profiles():
             if profile.state == "approved":
                 self.voice_profile.addItem(f"{profile.kind}: {profile.preset_id or profile.id[:8]}", profile.id)
+        if previous_voice_profile:
+            index = self.voice_profile.findData(previous_voice_profile)
+            if index >= 0:
+                self.voice_profile.setCurrentIndex(index)
         has_speech = bool(services.providers.speech)
         self.voice_box.setEnabled(has_speech)
         if not has_speech:
@@ -277,6 +320,11 @@ class CreatePage(QWidget):
 
     def _mode_changed(self) -> None:
         self.reload()
+
+    def _open_providers(self) -> None:
+        window = self.window()
+        if hasattr(window, "goto_page"):
+            window.goto_page("providers")  # type: ignore[attr-defined]
 
     def _rebuild_roles(self) -> None:
         while self.roles_form.rowCount():

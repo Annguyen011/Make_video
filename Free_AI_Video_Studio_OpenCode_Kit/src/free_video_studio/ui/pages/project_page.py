@@ -6,6 +6,9 @@ from pathlib import Path
 
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -14,12 +17,17 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from ...domain.errors import StudioError
+from ...domain.models import VisualMode
+from ...domain.project import ProjectInput
+from ...domain.scene import SceneInput
 from ..context import AppContext
+from ..components import GuidancePanel
 from .common import open_path, show_error
 
 
@@ -38,16 +46,25 @@ class ProjectPage(QWidget):
         sub.setObjectName("muted")
         sub.setWordWrap(True)
         layout.addWidget(sub)
+        self.guidance = GuidancePanel(
+            "Tạo một dự án để bắt đầu",
+            "Tạo dự án với prompt để app tự tạo ảnh (cần cấu hình workflow AI), hoặc import project JSON đã có.",
+        )
+        layout.addWidget(self.guidance)
         row = QHBoxLayout()
         self.project_combo = QComboBox()
         self.project_combo.currentIndexChanged.connect(self._show_project)
         row.addWidget(self.project_combo, 1)
+        create_btn = QPushButton("Tạo dự án")
+        create_btn.clicked.connect(self._create_project)
+        row.addWidget(create_btn)
         import_btn = QPushButton("Import JSON…")
         import_btn.clicked.connect(self._import)
         row.addWidget(import_btn)
-        run_btn = QPushButton("Chạy toàn bộ")
-        run_btn.clicked.connect(self._enqueue)
-        row.addWidget(run_btn)
+        self.run_btn = QPushButton("Chạy toàn bộ")
+        self.run_btn.clicked.connect(self._enqueue)
+        self.run_btn.setEnabled(False)
+        row.addWidget(self.run_btn)
         open_btn = QPushButton("Mở thư mục xuất")
         open_btn.setObjectName("secondary")
         open_btn.clicked.connect(lambda: open_path(self.ctx.layout.root / "exports"))
@@ -59,14 +76,18 @@ class ProjectPage(QWidget):
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["#", "Mode", "Prompt", "Trạng thái"])
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.table, 1)
         edit_row = QHBoxLayout()
-        self.prompt_edit = QLineEdit()
+        self.prompt_edit = QTextEdit()
         self.prompt_edit.setPlaceholderText("Prompt cảnh đang chọn…")
+        self.prompt_edit.setMaximumHeight(96)
         edit_row.addWidget(self.prompt_edit, 1)
-        save_btn = QPushButton("Lưu prompt (tạo revision)")
-        save_btn.clicked.connect(self._save_prompt)
-        edit_row.addWidget(save_btn)
+        self.save_prompt_btn = QPushButton("Lưu prompt (tạo revision)")
+        self.save_prompt_btn.setEnabled(False)
+        self.save_prompt_btn.clicked.connect(self._save_prompt)
+        edit_row.addWidget(self.save_prompt_btn)
         layout.addLayout(edit_row)
         self.status = QLabel("")
         self.status.setObjectName("muted")
@@ -101,11 +122,25 @@ class ProjectPage(QWidget):
     def _show_project(self) -> None:
         project = self._current()
         if project is None:
+            self.table.clearSelection()
             self.table.setRowCount(0)
-            self.state_label.setText("Chưa có dự án. Import JSON để bắt đầu.")
+            self.state_label.setText("Chưa có dự án.")
+            self.guidance.set_content(
+                "Tạo một dự án để bắt đầu",
+                "Tạo dự án với prompt để app tự tạo ảnh (cần cấu hình workflow AI), hoặc import project JSON đã có.",
+            )
+            self.run_btn.setEnabled(False)
+            self.save_prompt_btn.setEnabled(False)
+            self.prompt_edit.clear()
             return
+        self.run_btn.setEnabled(True)
+        self.guidance.set_content(
+            "Dự án đã mở",
+            "Chọn cảnh để sửa prompt. Cảnh mới mặc định tự tạo ảnh từ prompt; cần workflow AI tương thích để chạy.",
+        )
         self.state_label.setText(f"Trạng thái: {project.state} – revision {project.revision}")
         scenes = project.input.ordered_scenes()
+        self.table.clearSelection()
         self.table.setRowCount(len(scenes))
         for row, scene in enumerate(scenes):
             name = (scene.settings_json or {}).get("display_name", f"Cảnh {row + 1}")
@@ -114,6 +149,61 @@ class ProjectPage(QWidget):
                 if col == 2:
                     item.setToolTip(scene.prompt)
                 self.table.setItem(row, col, item)
+        if scenes:
+            self.table.selectRow(0)
+
+    def _selection_changed(self) -> None:
+        project = self._current()
+        row = self.table.currentRow()
+        if project is None or not 0 <= row < len(project.input.scenes):
+            self.save_prompt_btn.setEnabled(False)
+            return
+        self.save_prompt_btn.setEnabled(True)
+        self.prompt_edit.setPlainText(project.input.ordered_scenes()[row].prompt)
+
+    def _create_project(self) -> None:
+        dialog = QDialog(self)
+        dialog.setObjectName("createProjectDialog")
+        dialog.setWindowTitle("Tạo dự án")
+        dialog.setMinimumWidth(460)
+        form = QFormLayout(dialog)
+        title = QLineEdit()
+        title.setObjectName("projectTitleInput")
+        title.setPlaceholderText("Ví dụ: Video giới thiệu sản phẩm")
+        prompt = QTextEdit()
+        prompt.setObjectName("scenePromptInput")
+        prompt.setPlaceholderText("Mô tả cảnh đầu tiên…")
+        prompt.setMinimumHeight(100)
+        form.addRow("Tên dự án", title)
+        form.addRow("Prompt cảnh đầu tiên", prompt)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.setObjectName("createProjectButtons")
+        create_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if create_button is not None:
+            create_button.setText("Tạo")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if not title.text().strip() or not prompt.toPlainText().strip():
+            QMessageBox.information(
+                self, "Thiếu thông tin", "Nhập tên dự án và prompt cho cảnh đầu tiên."
+            )
+            return
+        try:
+            project = ProjectInput(
+                title=title.text().strip(),
+                scenes=[SceneInput(mode=VisualMode.AUTO_I2V, prompt=prompt.toPlainText())],
+            )
+            dto = self.ctx.services.projects.create(project)  # type: ignore[union-attr]
+        except (StudioError, ValueError) as exc:
+            show_error(self, exc)
+            return
+        self.status.setText(f"Đã tạo dự án “{dto.title}” với một cảnh nháp.")
+        self._reload_projects(select_id=dto.id)
 
     def _import(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Chọn project JSON", "", "JSON (*.json)")
@@ -148,7 +238,7 @@ class ProjectPage(QWidget):
         row = self.table.currentRow()
         if not project or row < 0:
             return
-        new_prompt = self.prompt_edit.text().strip()
+        new_prompt = self.prompt_edit.toPlainText().strip()
         if not new_prompt:
             QMessageBox.information(self, "Prompt rỗng", "Nhập prompt mới.")
             return

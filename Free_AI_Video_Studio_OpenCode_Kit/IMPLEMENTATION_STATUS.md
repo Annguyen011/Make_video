@@ -1,7 +1,41 @@
 # Implementation status
 
-Cập nhật: **2026-12-09** (UI polish). Mọi kết quả dưới đây là kết quả chạy thực tế trên máy này;
+Cập nhật: **2026-12-10** (UI redesign V4 đang triển khai). Mọi kết quả dưới đây là kết quả chạy thực tế trên máy này;
 không có dòng nào được đánh dấu pass dựa trên video giả hay tuyên bố suông.
+
+## UX/UI redesign V4 — đang triển khai
+
+- **Đã làm:** design tokens + QSS dùng chung cho theme tối/sáng/theo hệ thống; shell có điều hướng
+  theo nhóm, thu gọn và lưu trạng thái, `Ctrl+K`, trạng thái ComfyUI; hướng dẫn trạng thái tại
+  Tổng quan, Tạo nhanh, AI Models và Dự án.
+- **Đã làm:** tạo dự án trực tiếp từ tên + prompt cảnh đầu tiên; draft dùng AUTO I2V (ảnh từ prompt,
+  không cần upload ảnh), chưa tự xếp task. Dự án có thể được import từ JSON như trước.
+- **Đã làm:** Tạo nhanh nêu rõ riêng profile T2I và workflow video còn thiếu; I2V local được ghi rõ
+  là FFmpeg Ken Burns, không phải sinh video AI.
+- **Đã kiểm tra:** toàn bộ unit suite (`QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q`)
+  PASS; `tests/unit/test_ui_smoke.py` + `tests/unit/test_project_service.py` (16 passed);
+  compile UI và `git diff --check` PASS; app offscreen khởi động và duy trì event loop đến timeout
+  chủ động trong workspace tạm.
+- **Lint:** chưa chạy được Ruff vì executable/module không có trong PATH hoặc `.venv`; không cài thêm
+  dependency trong milestone này.
+- **Còn lại:** onboarding wizard; chuyển đổi/đánh giá UX từng trang còn lại; thông báo/diagnostics
+  toàn cục; kiểm tra trực quan trên desktop thật và ảnh chụp UI. Không tuyên bố redesign V4 hoàn tất.
+- Tài liệu nền: `docs/UI_DESIGN_SYSTEM_V4.md`, `docs/UX_GUIDELINES_V4.md`.
+
+## ComfyUI khởi chạy với PyTorch CPU-only — 2026-12-10
+
+- **Dữ kiện:** ComfyUI venv có `torch 2.15.0+cpu`, `torch.version.cuda=None`,
+  `torch.cuda.is_available()=False`; lệnh không có `--cpu` gọi `torch.cuda.current_device()` và thoát
+  với `AssertionError: Torch not compiled with CUDA enabled`. Bản ComfyUI này hỗ trợ cờ `--cpu`.
+- **Đã sửa:** trang AI Models chuyển các cờ từ lệnh cấu hình vào process (không gọi shell); khi thấy
+  lỗi CUDA này trong lúc startup, tự thêm `--cpu` và thử lại tối đa một lần. Lệnh copy cũng giữ cờ.
+- **Đã kiểm tra:** unit test parser/UI và toàn bộ unit suite pass; ComfyUI chạy trực tiếp với `--cpu` trả JSON tại
+  `/system_stats` (keys `devices`, `system`) và tiến trình test đã dừng.
+- **Shutdown:** khi đóng cửa sổ chính, worker dừng và process ComfyUI do app tạo được terminate/kill;
+  test dùng process con giả xác nhận process đã thoát. Cờ shutdown cũng chặn CPU fallback khởi động lại.
+- **Giới hạn kiểm chứng:** harness Qt standalone với ComfyUI thật bị segmentation fault khi đóng;
+  tiến trình thử nghiệm còn lại đã được dừng bằng PID cụ thể. Không ghi nhận đây là app-managed
+  end-to-end pass. Chưa xác minh workflow/model hay sinh video AI thật.
 
 ## Môi trường quan sát được
 
