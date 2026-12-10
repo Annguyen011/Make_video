@@ -31,6 +31,11 @@ QToolTip { background: #1f2430; color: #e7e9ee; border: 1px solid #3a4152; paddi
 #sectionTitle { font-size: 15px; font-weight: 600; margin-top: 8px; color: #f3f5f8; }
 QLabel#muted { color: #98a2b3; }
 QLabel#hint { color: #9fb3d9; background: #182235; border: 1px solid #29406a; border-radius: 8px; padding: 10px; }
+QFrame#guideCard {
+  background: #17243a; border: 1px solid #31527f; border-radius: 10px;
+}
+QLabel#guideTitle { color: #8db7ff; font-size: 14px; font-weight: 700; }
+QLabel#guideText { color: #dce8fb; }
 QPushButton {
   background: #2f6feb; color: white; border: none; padding: 8px 16px;
   border-radius: 8px; font-weight: 600;

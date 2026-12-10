@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import time
 from pathlib import Path
+from datetime import datetime, timezone
 
 from PIL import Image
 
@@ -28,16 +29,23 @@ class ComfyUIImageProvider:
         self.instance = instance
         self.provider_id = instance.profile.profile_id
         self._upload_cache: dict[str, str] = {}
+        self._health_cache: tuple[float, ProviderHealth] | None = None
+        self._health_ttl_s = 10.0
 
     def health(self) -> ProviderHealth:
         profile = self.instance.profile
         if profile.template_only or not profile.enabled:
             return ProviderHealth.DISABLED
+        now = datetime.now(timezone.utc).timestamp()
+        if self._health_cache and now - self._health_cache[0] < self._health_ttl_s:
+            return self._health_cache[1]
         try:
             self.client.system_stats()
+            status = ProviderHealth.READY
         except StudioError:
-            return ProviderHealth.UNREACHABLE
-        return ProviderHealth.READY
+            status = ProviderHealth.UNREACHABLE
+        self._health_cache = (now, status)
+        return status
 
     def capabilities(self) -> ProviderCapabilities:
         profile = self.instance.profile

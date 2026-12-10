@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from free_video_studio.application.environment import EngineStatus
 from free_video_studio.config import AppConfig
 from free_video_studio.domain.models import AssetRole, VisualMode
 from free_video_studio.infrastructure.db.session import Database
@@ -57,6 +58,27 @@ def test_main_window_builds_all_navigation(qtbot, ctx: AppContext) -> None:
     assert "local" in create_page.status.text().lower() or "ken burns" in create_page.status.text().lower()  # type: ignore[attr-defined]
     assert create_page.duration.value() == 5  # type: ignore[attr-defined]
     assert create_page.ratio.currentData() == "9:16"  # type: ignore[attr-defined]
+
+
+def test_providers_page_navigation_and_guidance(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    win.show()
+
+    win.goto_page("providers")
+    page = win.pages["providers"]
+    page.on_shown()  # type: ignore[attr-defined]
+
+    assert page.run_comfy_btn.isEnabled()  # type: ignore[attr-defined]
+    assert not page.stop_comfy_btn.isEnabled()  # type: ignore[attr-defined]
+    page._apply_connection_status(  # type: ignore[attr-defined]
+        EngineStatus(
+            url="http://127.0.0.1:8188",
+            reachable=True,
+            system_stats={"system": {}, "devices": []},
+        )
+    )
+    assert "workflow profile" in page.next_step_label.text().lower()  # type: ignore[attr-defined]
 
 
 def test_create_fields_remain_accessible_in_small_window(qtbot, ctx: AppContext) -> None:

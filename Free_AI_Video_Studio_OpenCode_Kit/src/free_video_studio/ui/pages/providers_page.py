@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import shlex
 import socket
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QUrl
+from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...application.comfy_manager import ComfyProcessManager, resolve_python_for_comfy
 from ...application.environment import EngineStatus, check_engine
 from ...infrastructure.db.repositories import get_setting, set_setting
 from ..context import AppContext
@@ -32,10 +32,19 @@ from ..workers import run_async
 
 
 class ProvidersPage(QWidget):
+    connection_status_changed = Signal(bool, str)
+
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
         self.ctx = ctx
-        self._comfy_process: QProcess | None = None
+        self._connection_check_pending = False
+        self._engine_reachable: bool | None = None
+        self._profile_count = 0
+        self._comfy_manager = ComfyProcessManager(self)
+        self._comfy_manager.log_line.connect(self._append_comfy_log)
+        self._comfy_manager.state_changed.connect(self._on_comfy_state)
+        self._comfy_manager.ready_changed.connect(self._on_comfy_ready)
+        self._comfy_process = self._comfy_manager.process  # compat for main window
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
@@ -50,7 +59,24 @@ class ProvidersPage(QWidget):
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
 
-        box = QGroupBox("Kết nối ComfyUI")
+        guide_card = QFrame()
+        guide_card.setObjectName("guideCard")
+        guide_layout = QVBoxLayout(guide_card)
+        guide_layout.setContentsMargins(14, 12, 14, 12)
+        guide_layout.setSpacing(5)
+        guide_title = QLabel("Bắt đầu từ đây")
+        guide_title.setObjectName("guideTitle")
+        self.next_step_label = QLabel(
+            "Ứng dụng đang kiểm tra ComfyUI. Kết nối thành công chưa có nghĩa là đã có model "
+            "và workflow để tạo video AI."
+        )
+        self.next_step_label.setObjectName("guideText")
+        self.next_step_label.setWordWrap(True)
+        guide_layout.addWidget(guide_title)
+        guide_layout.addWidget(self.next_step_label)
+        layout.addWidget(guide_card)
+
+        box = QGroupBox("1 · Kết nối ComfyUI")
         box_layout = QVBoxLayout(box)
         box_layout.setSpacing(10)
 
@@ -67,8 +93,8 @@ class ProvidersPage(QWidget):
         status_layout.addWidget(self.status_detail)
         box_layout.addWidget(self.status_card)
 
-        row = QHBoxLayout()
-        row.setSpacing(8)
+        url_row = QHBoxLayout()
+        url_row.setSpacing(8)
         self.url_edit = QLineEdit()
         self.url_edit.setPlaceholderText("http://127.0.0.1:8188")
         self.test_btn = QPushButton("Kiểm tra kết nối")
@@ -85,13 +111,18 @@ class ProvidersPage(QWidget):
         self.copy_btn = QPushButton("Copy link")
         self.copy_btn.setObjectName("secondary")
         self.copy_btn.clicked.connect(self.copy_link)
-        row.addWidget(self.url_edit, 1)
-        row.addWidget(self.test_btn)
-        row.addWidget(self.open_btn)
-        row.addWidget(self.auto_btn)
-        row.addWidget(self.copy_btn)
-        row.addWidget(self.save_btn)
-        box_layout.addLayout(row)
+        url_row.addWidget(self.url_edit, 1)
+        url_row.addWidget(self.test_btn)
+        box_layout.addLayout(url_row)
+
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(8)
+        actions_row.addWidget(self.open_btn)
+        actions_row.addWidget(self.auto_btn)
+        actions_row.addWidget(self.copy_btn)
+        actions_row.addWidget(self.save_btn)
+        actions_row.addStretch(1)
+        box_layout.addLayout(actions_row)
 
         quick = QHBoxLayout()
         quick.setSpacing(8)
@@ -125,7 +156,7 @@ class ProvidersPage(QWidget):
         box_layout.addWidget(note)
         layout.addWidget(box)
 
-        run_box = QGroupBox("Chạy ComfyUI trong app (tùy chọn)")
+        run_box = QGroupBox("2 · Chạy ComfyUI trong app (tùy chọn)")
         run_layout = QVBoxLayout(run_box)
         run_layout.setSpacing(8)
         run_form = QHBoxLayout()
@@ -163,15 +194,15 @@ class ProvidersPage(QWidget):
         self.comfy_log.setMinimumHeight(110)
         run_layout.addWidget(self.comfy_log)
         run_hint = QLabel(
-            "Chỉ chạy khi bạn đã cài ComfyUI. App không tự tải/cài ComfyUI hay model. "
-            "Sau khi chạy, bấm 'Kiểm tra kết nối'."
+            "Chọn thư mục có main.py rồi bấm Chạy. Ứng dụng không tự tải model. "
+            "Bạn cũng có thể chạy ComfyUI bên ngoài và dùng Kiểm tra kết nối."
         )
         run_hint.setObjectName("muted")
         run_hint.setWordWrap(True)
         run_layout.addWidget(run_hint)
         layout.addWidget(run_box)
 
-        box2 = QGroupBox("Engine/profile đã nạp")
+        box2 = QGroupBox("3 · Workflow profile đã nạp")
         box2_layout = QVBoxLayout(box2)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
@@ -182,8 +213,20 @@ class ProvidersPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         box2_layout.addWidget(self.table)
+        profiles_hint = QLabel(
+            "ComfyUI chỉ là engine. Để tạo video AI cần workflow profile đã xác minh và model tương thích. "
+            "Nếu chưa có profile, hãy dùng Ảnh → Video để xuất video local."
+        )
+        profiles_hint.setObjectName("muted")
+        profiles_hint.setWordWrap(True)
+        box2_layout.addWidget(profiles_hint)
         layout.addWidget(box2, 1)
         self._load()
+        self._connection_timer = QTimer(self)
+        self._connection_timer.setInterval(5000)
+        self._connection_timer.timeout.connect(self._refresh_connection_status)
+        self._connection_timer.start()
+        QTimer.singleShot(0, self._refresh_connection_status)
 
     def _load(self) -> None:
         with self.ctx.db.session() as session:
@@ -203,6 +246,7 @@ class ProvidersPage(QWidget):
             except Exception:  # noqa: BLE001 - a broken adapter must not break the page
                 caps_list = []
         self.table.setRowCount(len(caps_list))
+        self._profile_count = len(caps_list)
         for row, caps in enumerate(caps_list):
             values = [
                 caps.provider_id,
@@ -217,6 +261,7 @@ class ProvidersPage(QWidget):
             self.conn_label.setText(
                 "Chưa có profile nào được nạp. Thư mục workflows/ hiện chưa có profile đã xác minh."
             )
+        self._update_next_step()
 
     def _normalize_url(self) -> str:
         url = self.url_edit.text().strip().rstrip("/")
@@ -233,7 +278,7 @@ class ProvidersPage(QWidget):
     def _set_status(self, state: str, text: str) -> None:
         # state: ok | bad | warn | neutral
         colors = {
-            "ok": ("#1f8f5f", "Đang kết nối"),
+            "ok": ("#1f8f5f", "ComfyUI ĐANG CHẠY"),
             "bad": ("#c45a5a", "Chưa kết nối"),
             "warn": ("#d29a3a", "Cần kiểm tra"),
             "neutral": ("#8a93a3", "Chưa kiểm tra"),
@@ -270,78 +315,141 @@ class ProvidersPage(QWidget):
             self.comfy_log.appendPlainText(text)
 
     def start_comfy(self) -> None:
-        if self._comfy_process is not None and self._comfy_process.state() != QProcess.ProcessState.NotRunning:
-            self._set_status("warn", "ComfyUI đang chạy trong app.")
+        comfy_dir_text = self.comfy_dir_edit.text().strip()
+        if not comfy_dir_text:
+            self._set_status("bad", "Chưa chọn thư mục ComfyUI.")
             return
-        comfy_dir = self.comfy_dir_edit.text().strip()
-        cmd = self.comfy_cmd_edit.text().strip()
-        if not comfy_dir:
-            self._set_status("bad", "Chưa chọn thư mục ComfyUI (thư mục chứa main.py).")
-            return
-        if not cmd:
-            self._sync_default_comfy_cmd()
-            cmd = self.comfy_cmd_edit.text().strip()
-        main_py = Path(comfy_dir) / "main.py"
+        comfy_dir = Path(comfy_dir_text).expanduser()
+        main_py = comfy_dir / "main.py"
         if not main_py.is_file():
-            self._set_status("bad", f"Không thấy main.py trong {comfy_dir}. Hãy chọn đúng thư mục ComfyUI.")
+            self._set_status("bad", f"Không thấy main.py trong {comfy_dir}.")
             return
-        self._save_comfy_settings()
+
+        from urllib.parse import urlparse
+
+        url = self._normalize_url()
+        parsed = urlparse(url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 8188
+        if self._port_in_use(host, port):
+            self._set_status(
+                "bad",
+                f"Cổng {port} đang được dùng. Nếu ComfyUI đã chạy, bấm 'Kiểm tra kết nối'. Nếu là app khác, đổi URL sang cổng trống rồi thử lại.",
+            )
+            return
+
+        python_exe = resolve_python_for_comfy(comfy_dir)
         try:
-            parts = shlex.split(cmd)
-        except ValueError as exc:
-            self._set_status("bad", f"Lệnh chạy không hợp lệ: {exc}")
+            self._comfy_manager.start(
+                comfy_dir=comfy_dir,
+                host=host,
+                port=port,
+                python_exe=python_exe,
+                extra_args=None,
+                target_url=url,
+            )
+        except Exception as exc:
+            self._set_status("bad", f"Không chạy được ComfyUI: {exc}")
             return
-        if not parts:
-            self._set_status("bad", "Lệnh chạy ComfyUI đang trống.")
-            return
-        program, args = parts[0], parts[1:]
-        proc = QProcess(self)
-        proc.setProgram(program)
-        proc.setArguments(args)
-        proc.setWorkingDirectory(comfy_dir)
-        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        proc.readyReadStandardOutput.connect(
-            lambda: self._append_comfy_log(bytes(proc.readAllStandardOutput()).decode("utf-8", errors="replace"))
-        )
-        proc.readyReadStandardError.connect(
-            lambda: self._append_comfy_log(bytes(proc.readAllStandardError()).decode("utf-8", errors="replace"))
-        )
-        proc.finished.connect(self._on_comfy_finished)
-        proc.errorOccurred.connect(self._on_comfy_error)
-        proc.start()
-        if not proc.waitForStarted(3000):
-            self._set_status("bad", "Không khởi động được ComfyUI. Kiểm tra lệnh chạy và Python trong thư mục ComfyUI.")
-            self._append_comfy_log("[app] Không khởi động được process.")
-            proc.deleteLater()
-            return
-        self._comfy_process = proc
         self.run_comfy_btn.setEnabled(False)
         self.stop_comfy_btn.setEnabled(True)
-        self._append_comfy_log(f"[app] Đã chạy: {cmd} (cwd={comfy_dir})")
-        self._set_status("warn", "Đã khởi động ComfyUI. Đợi vài giây rồi bấm Kiểm tra kết nối.")
+        self._set_status("warn", "Đã khởi động ComfyUI. Đang đợi /system_stats phản hồi thật...")
 
     def stop_comfy(self) -> None:
-        proc = self._comfy_process
-        if proc is None or proc.state() == QProcess.ProcessState.NotRunning:
-            self._set_status("warn", "ComfyUI không đang chạy.")
+        if not self._comfy_manager.is_running():
+            self._set_status("warn", "ComfyUI do app quản lý hiện không chạy. (App không dừng process không do app khởi chạy.)")
             return
-        proc.terminate()
-        if not proc.waitForFinished(3000):
-            proc.kill()
-        self._append_comfy_log("[app] Đã dừng ComfyUI.")
+        self._comfy_manager.stop()
+        self._set_status("warn", "Đã gửi yêu cầu dừng ComfyUI do app quản lý.")
+
+    def _on_comfy_state(self, _state: object) -> None:
+        running = self._comfy_manager.is_running()
+        self.run_comfy_btn.setEnabled(not running)
+        self.stop_comfy_btn.setEnabled(running)
+
+    def _on_comfy_ready(self, status: EngineStatus) -> None:
+        self._apply_connection_status(status)
+        if status.reachable:
+            self.reload()
+
+    def _apply_connection_status(self, status: EngineStatus) -> None:
+        self._engine_reachable = status.reachable
+        if status.reachable:
+            devices = status.system_stats.get("devices") or []
+            device = devices[0].get("name") if devices else None
+            message = f"ComfyUI đang chạy tại {status.url}."
+            if device:
+                message += f" Thiết bị: {device}."
+            self._set_status("ok", message)
+            self.conn_label.setText(message)
+        else:
+            message = f"Không kết nối được tới {status.url}: {status.detail}"
+            self._set_status("bad", message)
+            self.conn_label.setText(message)
+        self.connection_status_changed.emit(status.reachable, message)
+        self._update_next_step()
+
+    def _update_next_step(self) -> None:
+        if self._engine_reachable is None:
+            text = (
+                "Ứng dụng đang kiểm tra ComfyUI. Kết nối thành công chưa có nghĩa là đã có model "
+                "và workflow để tạo video AI."
+            )
+        elif not self._engine_reachable:
+            text = (
+                "ComfyUI chưa kết nối. Chọn thư mục ComfyUI ở bước 2 rồi bấm Chạy, "
+                "hoặc khởi chạy ComfyUI bên ngoài rồi bấm Kiểm tra kết nối. "
+                "Bạn vẫn có thể tạo video local ở mục Ảnh → Video."
+            )
+        elif self._profile_count == 0:
+            text = (
+                "ComfyUI đã kết nối. Bước tiếp theo là nạp workflow profile đã xác minh cùng model tương thích. "
+                "Hiện chưa có profile nên chưa thể tạo video AI; có thể dùng Ảnh → Video để làm video local."
+            )
+        else:
+            text = (
+                "ComfyUI đã kết nối và có workflow profile. Mở Tạo nhanh để xem các chế độ khả dụng; "
+                "nếu profile chưa hỗ trợ video, dùng Ảnh → Video để xuất bản local."
+            )
+        self.next_step_label.setText(text)
+
+    def _refresh_connection_status(self) -> None:
+        if self._connection_check_pending:
+            return
+        url = self.url_edit.text().strip() or self.ctx.config.comfyui_url
+        self._connection_check_pending = True
+        self.test_btn.setEnabled(False)
+
+        def done(status: EngineStatus) -> None:
+            self._connection_check_pending = False
+            self.test_btn.setEnabled(True)
+            self._apply_connection_status(status)
+
+        def failed(message: str) -> None:
+            self._connection_check_pending = False
+            self.test_btn.setEnabled(True)
+            detail = f"Lỗi kiểm tra kết nối ComfyUI: {message}"
+            self._set_status("bad", detail)
+            self.conn_label.setText(detail)
+            self.connection_status_changed.emit(False, detail)
+
+        self._connection_worker = run_async(
+            check_engine,
+            url,
+            on_result=safe_callback(self, done),
+            on_error=safe_callback(self, failed),
+        )
 
     def _on_comfy_finished(self, code: int, _status: object) -> None:
         self.run_comfy_btn.setEnabled(True)
         self.stop_comfy_btn.setEnabled(False)
-        self._append_comfy_log(f"[app] ComfyUI thoát (code={code}).")
         if code == 0:
             self._set_status("warn", "ComfyUI đã dừng.")
         else:
             self._set_status("bad", f"ComfyUI thoát với mã lỗi {code}. Xem log bên dưới.")
 
     def _on_comfy_error(self, _error: object) -> None:
-        proc = self._comfy_process
-        msg = proc.errorString() if proc is not None else "unknown error"
+        msg = self._comfy_manager.process.errorString() if self._comfy_manager else "unknown error"
         self._append_comfy_log(f"[app] Lỗi process: {msg}")
 
     def _use_quick_port(self, port: int) -> None:
@@ -499,47 +607,13 @@ class ProvidersPage(QWidget):
 
     def test_connection(self) -> None:
         url = self._normalize_url()
-        self.test_btn.setEnabled(False)
         self.conn_label.setText(f"Đang kết nối {url} …")
         self._set_status("warn", f"Đang kiểm tra {url} ...")
-
-        def done(status: EngineStatus) -> None:
-            self.test_btn.setEnabled(True)
-            if status.reachable:
-                gpu = ""
-                stats = status.system_stats or {}
-                devices = stats.get("devices") or []
-                if devices:
-                    gpu = f" Thiết bị: {devices[0].get('name', '?')} ({devices[0].get('vram_total', '?')} bytes VRAM)."
-                self.conn_label.setText(f"Kết nối thành công ({status.url}).{gpu}")
-                self._set_status("ok", f"Đã kết nối {status.url}.{gpu}")
-            else:
-                self.conn_label.setText(
-                    f"Không kết nối được tới {status.url}: {status.detail}. "
-                    "Hãy chạy ComfyUI trước, sau đó bấm Kiểm tra kết nối. "
-                    "Nếu chưa có ComfyUI, bạn vẫn tạo video được bằng Ảnh → Video (local) hoặc Ghép video."
-                )
-                self._set_status(
-                    "bad",
-                    f"Không vào được {status.url}. Lý do: {status.detail}. "
-                    "Đây thường là do ComfyUI chưa chạy ở địa chỉ này.",
-                )
-
-        def failed(msg: str) -> None:
-            self.test_btn.setEnabled(True)
-            self.conn_label.setText(f"Lỗi: {msg}")
-            self._set_status("bad", f"Lỗi kiểm tra kết nối: {msg}")
-
-        self._worker = run_async(
-            check_engine,
-            url,
-            on_result=safe_callback(self, done),
-            on_error=safe_callback(self, failed),
-        )
+        self._refresh_connection_status()
 
     def on_shown(self) -> None:
         self._load()
-        proc = self._comfy_process
-        running = proc is not None and proc.state() != QProcess.ProcessState.NotRunning
+        running = self._comfy_manager.is_running()
         self.run_comfy_btn.setEnabled(not running)
         self.stop_comfy_btn.setEnabled(running)
+        self._refresh_connection_status()

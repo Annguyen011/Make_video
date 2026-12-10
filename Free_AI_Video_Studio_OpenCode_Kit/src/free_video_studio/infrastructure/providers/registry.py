@@ -72,7 +72,11 @@ class ProviderRegistry:
         return modes
 
     def supported_modes(self) -> set[VisualMode]:
-        """Every mode with a ready engine: video and text-to-image."""
+        """Every mode with a READY engine: video and text-to-image.
+
+        This is the gating source for Generate buttons. Do not include merely
+        configured/unverified providers.
+        """
         video_modes = self.supported_video_modes()
         modes = set(video_modes)
         image_modes: set[VisualMode] = set()
@@ -86,6 +90,25 @@ class ProviderRegistry:
                 continue
         if VisualMode.AUTO_I2V in modes and VisualMode.T2I not in image_modes:
             modes.remove(VisualMode.AUTO_I2V)
+        modes.update(image_modes)
+        return modes
+
+    def configured_modes(self) -> set[VisualMode]:
+        """Modes declared by configured profiles/providers (may not be ready)."""
+        modes: set[VisualMode] = set()
+        for provider in self.video.values():
+            try:
+                modes.update(provider.capabilities().modes)
+            except Exception:
+                continue
+        image_modes: set[VisualMode] = set()
+        for provider in self.image.values():
+            try:
+                image_modes.update(provider.capabilities().modes)
+            except Exception:
+                continue
+        if VisualMode.AUTO_I2V in modes and VisualMode.T2I not in image_modes:
+            modes.discard(VisualMode.AUTO_I2V)
         modes.update(image_modes)
         return modes
 

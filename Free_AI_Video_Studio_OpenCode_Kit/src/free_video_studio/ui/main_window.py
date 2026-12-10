@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -77,6 +78,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack, 1)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Sẵn sàng")
+        self.comfy_status = QLabel("● ComfyUI: đang kiểm tra")
+        self.comfy_status.setObjectName("comfyStatus")
+        self.statusBar().addPermanentWidget(self.comfy_status)
         self.sidebar.setCurrentRow(0)
 
     # -- pages ---------------------------------------------------------
@@ -105,6 +109,8 @@ class MainWindow(QMainWindow):
         }
         for key, _label in NAV_ITEMS:
             page = factories[key]()
+            if key == "providers":
+                page.connection_status_changed.connect(self._set_comfy_status)  # type: ignore[attr-defined]
             if hasattr(page, "tasks_enqueued"):
                 page.tasks_enqueued.connect(lambda: self.goto_page("queue"))  # type: ignore[attr-defined]
             self.pages[key] = page
@@ -112,6 +118,15 @@ class MainWindow(QMainWindow):
             scroll_area.setWidgetResizable(True)
             scroll_area.setWidget(page)
             self.stack.addWidget(scroll_area)
+
+    def _set_comfy_status(self, running: bool, detail: str) -> None:
+        if running:
+            self.comfy_status.setText("● ComfyUI: ĐANG CHẠY")
+            self.comfy_status.setStyleSheet("color: #42d392; font-weight: 700; padding: 0 10px;")
+        else:
+            self.comfy_status.setText("● ComfyUI: chưa kết nối")
+            self.comfy_status.setStyleSheet("color: #f06b73; font-weight: 600; padding: 0 10px;")
+        self.comfy_status.setToolTip(detail)
 
     def goto_page(self, key: str) -> None:
         for row, (nav_key, _label) in enumerate(NAV_ITEMS):
@@ -137,16 +152,23 @@ class MainWindow(QMainWindow):
             worker.stop()
         # Stop optional ComfyUI process started from AI Models page.
         providers_page = self.pages.get("providers")
-        proc = getattr(providers_page, "_comfy_process", None)
-        if proc is not None:
+        manager = getattr(providers_page, "_comfy_manager", None)
+        if manager is not None:
             try:
-                from PySide6.QtCore import QProcess
-
-                if proc.state() != QProcess.ProcessState.NotRunning:
-                    proc.terminate()
-                    if not proc.waitForFinished(2000):
-                        proc.kill()
+                manager.shutdown()
             except Exception:
                 pass
+        else:
+            proc = getattr(providers_page, "_comfy_process", None)
+            if proc is not None:
+                try:
+                    from PySide6.QtCore import QProcess
+
+                    if proc.state() != QProcess.ProcessState.NotRunning:
+                        proc.terminate()
+                        if not proc.waitForFinished(2000):
+                            proc.kill()
+                except Exception:
+                    pass
         self.ctx.db.dispose()
         event.accept()
