@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from ...domain.errors import StudioError
 from ...domain.models import ACTIVE_TASK_STATES, TaskKind, TaskState
 from ..context import AppContext
+from ..components import GuidancePanel
 from .common import open_path, open_url, show_error
 
 FLOW_URL = "https://labs.google/fx/tools/flow"
@@ -72,6 +73,14 @@ class QueuePage(QWidget):
         title = QLabel("Hàng đợi")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Hàng đợi",
+            "Mọi tác vụ tạo ảnh/video/giọng xuất hiện ở đây. Theo dõi trạng thái thật. "
+            "Có thể hủy, chạy lại tác vụ lỗi, hoặc phục hồi sau crash. "
+            "WAITING_EXTERNAL nghĩa là đang chờ bạn thao tác ngoài (ví dụ Google Flow).",
+            action_text="Mở Tạo nhanh",
+            action=lambda: self.window().goto_page("create") if hasattr(self.window(), "goto_page") else None,
+        ))
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
             ["Công đoạn", "Trạng thái", "Nội dung", "Tiến độ", "Lỗi", "Cập nhật"]

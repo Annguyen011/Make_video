@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 
 import pytest
 
+from free_video_studio.application.voicebox_manager import VoiceboxManager
 from free_video_studio.application.environment import EngineStatus
 from free_video_studio.config import AppConfig
 from free_video_studio.domain.models import AssetRole, VisualMode
@@ -45,11 +47,12 @@ def ctx(migrated_config: AppConfig, db: Database) -> AppContext:
 def test_main_window_builds_all_navigation(qtbot, ctx: AppContext) -> None:
     win = MainWindow(ctx)
     qtbot.addWidget(win)
-    assert len(win._nav_rows) == 13
-    assert win.stack.count() == 13
+    assert len(win._nav_rows) == 14
+    assert win.stack.count() == 14
     labels = [win.sidebar.item(row).text() for row in win._nav_rows.values()]
     assert "Tổng quan" in labels
     assert "Tạo nhanh" in labels
+    assert "Hướng dẫn" in labels
     assert "Cài đặt" in labels
     # T01: no AI engine -> AI-only mode disabled with reason, app still usable.
     # Local FFmpeg slideshow (I2V) IS available (real render, not generative AI).
@@ -125,6 +128,57 @@ def test_providers_page_navigation_and_guidance(qtbot, ctx: AppContext) -> None:
     assert "workflow profile" in page.next_step_label.text().lower()  # type: ignore[attr-defined]
 
 
+def test_comfy_ready_reloads_profiles_without_crashing(
+    qtbot, ctx: AppContext, monkeypatch
+) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    page = win.pages["providers"]
+    reloaded_urls: list[str] = []
+    monkeypatch.setattr(
+        ctx.services,
+        "reload_engine",
+        lambda url: reloaded_urls.append(url),
+    )
+    status = EngineStatus(
+        url="http://127.0.0.1:8188",
+        reachable=True,
+        system_stats={"system": {}, "devices": []},
+    )
+
+    page._comfy_manager.ready_changed.emit(status)  # type: ignore[attr-defined]
+
+    assert reloaded_urls == ["http://127.0.0.1:8188"]
+    assert page._engine_reachable is True  # type: ignore[attr-defined]
+    assert "đang chạy" in page.status_detail.text().lower()  # type: ignore[attr-defined]
+
+
+def test_comfy_ready_surfaces_profile_reload_error(
+    qtbot, ctx: AppContext, monkeypatch
+) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    page = win.pages["providers"]
+
+    def fail_reload(_url: str) -> None:
+        raise RuntimeError("workflow profile không hợp lệ")
+
+    monkeypatch.setattr(ctx.services, "reload_engine", fail_reload)
+    status = EngineStatus(
+        url="http://127.0.0.1:8188",
+        reachable=True,
+        system_stats={"system": {}, "devices": []},
+    )
+
+    page._comfy_manager.ready_changed.emit(status)  # type: ignore[attr-defined]
+
+    assert page._engine_reachable is True  # type: ignore[attr-defined]
+    assert (
+        "không nạp lại được workflow profile" in page.status_detail.text().lower()
+    )  # type: ignore[attr-defined]
+    assert "workflow profile không hợp lệ" in page.comfy_log.toPlainText()  # type: ignore[attr-defined]
+
+
 def test_cpu_only_comfy_startup_retries_once_with_cpu_flag(qtbot, ctx: AppContext) -> None:
     win = MainWindow(ctx)
     qtbot.addWidget(win)
@@ -156,6 +210,14 @@ def test_closing_main_window_stops_app_owned_comfy_process(
     manager = page._comfy_manager  # type: ignore[attr-defined]
     worker = ctx.services.worker  # type: ignore[union-attr]
     worker.start()
+    voicebox = VoiceboxManager(tmp_path / "voicebox-tools")
+    voicebox_process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    voicebox.process = voicebox_process
+    ctx.extras["voicebox_manager"] = voicebox
     manager.start(
         comfy_dir=tmp_path,
         python_exe=sys.executable,
@@ -170,7 +232,87 @@ def test_closing_main_window_stops_app_owned_comfy_process(
 
     assert manager.shutting_down
     assert manager.process.state() == QProcess.ProcessState.NotRunning
+    assert voicebox_process.poll() is not None
     assert not worker.running
+
+
+def test_voicebox_install_does_not_delete_an_existing_invalid_folder(tmp_path) -> None:
+    manager = VoiceboxManager(tmp_path / "tools")
+    manager.repo_dir.mkdir()
+    existing_file = manager.repo_dir / "keep.txt"
+    existing_file.write_text("user data", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="đã tồn tại nhưng không hợp lệ"):
+        manager.ensure_cloned()
+
+    assert existing_file.read_text(encoding="utf-8") == "user data"
+
+
+def test_voicebox_start_does_not_install_without_explicit_opt_in(tmp_path) -> None:
+    manager = VoiceboxManager(tmp_path / "tools")
+
+    with pytest.raises(RuntimeError, match="Bấm Cài Voicebox trước"):
+        manager.ensure_running()
+
+    assert not manager.repo_dir.exists()
+
+
+def test_voicebox_clone_preview_requires_local_approval(
+    qtbot, ctx: AppContext, tmp_path
+) -> None:
+    from free_video_studio.domain.models import ProviderHealth
+    from free_video_studio.infrastructure.db.models import VoiceProfile as VoiceProfileRow
+    from free_video_studio.ui.pages.voice_page import VoicePage
+    from tests.fixtures.media import make_tone
+
+    services = ctx.services
+    audio = services.assets.import_file(make_tone(tmp_path / "voice.wav", duration=2))
+    consent = services.voice.create_consent(
+        scope="voice_clone", allowed_use="my own test voice", attested_by_user=True
+    )
+    profile = services.voice.create_clone_profile(
+        engine_profile_id="voicebox.local",
+        reference_asset_id=audio.id,
+        consent_id=consent.id,
+    )
+    with ctx.db.session() as session:
+        row = session.get(VoiceProfileRow, profile.id)
+        assert row is not None
+        row.preset_id = "managed-clone"
+
+    class VoiceboxStub:
+        provider_id = "voicebox.local"
+
+        def health(self):
+            return ProviderHealth.READY
+
+        def list_voices(self):
+            return [
+                {"id": "managed-clone", "name": "Managed clone", "kind": "cloned"},
+                {"id": "external-preset", "name": "Preset voice", "kind": "preset"},
+            ]
+
+    services.providers.speech.clear()
+    services.providers.register_speech(VoiceboxStub())  # type: ignore[arg-type]
+    page = VoicePage(ctx)
+    qtbot.addWidget(page)
+    page.reload()
+    selected_ids = [
+        page.preview_profile.itemData(index)
+        for index in range(page.preview_profile.count())
+    ]
+
+    assert "remote::managed-clone" not in selected_ids
+    assert "remote::external-preset" in selected_ids
+    assert f"local::{profile.id}" not in selected_ids
+
+    services.voice.approve_profile(profile.id)
+    page.reload()
+    selected_ids = [
+        page.preview_profile.itemData(index)
+        for index in range(page.preview_profile.count())
+    ]
+    assert f"local::{profile.id}" in selected_ids
 
 
 def test_create_fields_remain_accessible_in_small_window(qtbot, ctx: AppContext) -> None:

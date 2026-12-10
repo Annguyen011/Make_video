@@ -65,6 +65,15 @@ class ProvidersPage(QWidget):
         subtitle.setObjectName("muted")
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
+        from ..components import GuidancePanel
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn AI Engine (ComfyUI)",
+            "Bước 1: Chạy ComfyUI trên máy bạn. Bước 2: Dán URL (thường http://127.0.0.1:8188) và bấm Kiểm tra kết nối. "
+            "Bước 3: Nạp workflow/model đã xác minh. Chỉ khi có workflow/model hợp lệ mới tạo AI thật. "
+            "Nếu thiếu CUDA, có thể thử CPU (chậm).",
+            action_text="Mở Hướng dẫn",
+            action=lambda: self.window().goto_page("guide") if hasattr(self.window(), "goto_page") else None,
+        ))
 
         guide_card = QFrame()
         guide_card.setObjectName("guideCard")
@@ -421,9 +430,29 @@ class ProvidersPage(QWidget):
         self.stop_comfy_btn.setEnabled(running)
 
     def _on_comfy_ready(self, status: EngineStatus) -> None:
+        if not status.reachable:
+            self._apply_connection_status(status)
+            return
+
+        try:
+            reload_engine = getattr(self.ctx.services, "reload_engine", None)
+            if reload_engine is None:
+                raise RuntimeError("Không có dịch vụ nạp lại workflow profile.")
+            reload_engine(status.url)
+            self._load()
+        except Exception as exc:  # noqa: BLE001 - prevent exceptions escaping a Qt signal
+            from ...domain.errors import StudioError
+
+            detail = exc.message_vi if isinstance(exc, StudioError) else str(exc)
+            message = f"ComfyUI đã kết nối nhưng không nạp lại được workflow profile: {detail}"
+            self._apply_connection_status(status)
+            self._set_status("warn", message)
+            self.conn_label.setText(message)
+            self.next_step_label.setText(message)
+            self._append_comfy_log(f"[app] {message}")
+            return
+
         self._apply_connection_status(status)
-        if status.reachable:
-            self.reload()
 
     def _apply_connection_status(self, status: EngineStatus) -> None:
         self._engine_reachable = status.reachable

@@ -37,6 +37,18 @@ không có dòng nào được đánh dấu pass dựa trên video giả hay tuy
   tiến trình thử nghiệm còn lại đã được dừng bằng PID cụ thể. Không ghi nhận đây là app-managed
   end-to-end pass. Chưa xác minh workflow/model hay sinh video AI thật.
 
+## Crash khi ComfyUI báo sẵn sàng — 2026-12-10
+
+- **Nguyên nhân xác nhận trong source:** callback `_on_comfy_ready()` gọi `self.reload()` trên
+  `ProvidersPage`, nhưng trang không có method đó. Lỗi phát sinh đúng sau khi process quản lý app
+  nhận `/system_stats` thành công; không có coredump/journal crash record để xác định sâu hơn hành
+  vi thoát của Qt.
+- **Đã sửa:** callback nạp lại provider registry bằng `services.reload_engine(status.url)`, làm mới
+  bảng profile, và bắt/lưu lỗi để không cho exception thoát khỏi Qt signal.
+- **Kiểm thử:** phát trực tiếp signal `ready_changed` với trạng thái thành công và lỗi reload;
+  toàn bộ unit suite PASS. Tiến trình ComfyUI còn mồ côi ở PID 1573 đã được dừng; cổng 8188 hiện
+  không còn listener.
+
 ## Môi trường quan sát được
 
 | Mục | Giá trị |

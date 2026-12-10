@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -28,6 +29,7 @@ from .pages.audio_page import AudioPage
 from .pages.batch_page import BatchPage
 from .pages.compose_page import ComposePage
 from .pages.create_page import CreatePage
+from .pages.guide_page import GuidePage
 from .pages.image_page import ImagePage
 from .pages.library_page import LibraryPage
 from .pages.overview_page import OverviewPage
@@ -63,6 +65,7 @@ NAV_GROUPS: list[tuple[str, tuple[tuple[str, str], ...]]] = [
         (
             ("providers", "AI Engine"),
             ("audio", "Âm thanh"),
+            ("guide", "Hướng dẫn"),
             ("settings", "Cài đặt"),
         ),
     ),
@@ -82,6 +85,7 @@ NAV_ICONS: dict[str, QStyle.StandardPixmap] = {
     "queue": QStyle.StandardPixmap.SP_DialogApplyButton,
     "providers": QStyle.StandardPixmap.SP_ComputerIcon,
     "audio": QStyle.StandardPixmap.SP_MediaVolume,
+    "guide": QStyle.StandardPixmap.SP_DialogHelpButton,
     "settings": QStyle.StandardPixmap.SP_FileDialogInfoView,
 }
 
@@ -130,6 +134,11 @@ class MainWindow(QMainWindow):
         self.command_button.setAccessibleName("Tìm màn hình, phím tắt Ctrl+K")
         self.command_button.clicked.connect(self.open_command_palette)
         topbar_layout.addWidget(self.command_button)
+        self.guide_button = QPushButton("Hướng dẫn")
+        self.guide_button.setObjectName("secondary")
+        self.guide_button.setAccessibleName("Mở hướng dẫn sử dụng")
+        self.guide_button.clicked.connect(lambda: self.goto_page("guide"))
+        topbar_layout.addWidget(self.guide_button)
         self.new_video_button = QPushButton("Tạo video")
         self.new_video_button.clicked.connect(lambda: self.goto_page("create"))
         topbar_layout.addWidget(self.new_video_button)
@@ -189,6 +198,8 @@ class MainWindow(QMainWindow):
         self._apply_sidebar_state()
         self._command_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         self._command_shortcut.activated.connect(self.open_command_palette)
+        self._guide_shortcut = QShortcut(QKeySequence("F1"), self)
+        self._guide_shortcut.activated.connect(lambda: self.goto_page("guide"))
         self.sidebar.setCurrentRow(self._nav_rows["overview"])
 
     def _build_pages(self) -> None:
@@ -212,6 +223,7 @@ class MainWindow(QMainWindow):
             "compose": lambda: ComposePage(self.ctx),
             "providers": lambda: ProvidersPage(self.ctx),
             "audio": lambda: AudioPage(self.ctx),
+            "guide": lambda: GuidePage(self.ctx),
             "settings": lambda: SettingsPage(self.ctx),
         }
         for key, _label in NAV_ITEMS:
@@ -248,14 +260,17 @@ class MainWindow(QMainWindow):
         )
 
     def _set_comfy_status(self, running: bool, detail: str) -> None:
+        label = getattr(self, "comfy_status", None)
+        if label is None:
+            return
         if running:
-            self.comfy_status.setText("● ComfyUI: ĐÃ KẾT NỐI")
+            label.setText("● ComfyUI: ĐÃ KẾT NỐI")
         else:
-            self.comfy_status.setText("● ComfyUI: chưa kết nối")
-        self.comfy_status.setProperty("connected", "true" if running else "false")
-        self.comfy_status.style().unpolish(self.comfy_status)
-        self.comfy_status.style().polish(self.comfy_status)
-        self.comfy_status.setToolTip(detail)
+            label.setText("● ComfyUI: chưa kết nối")
+        label.setProperty("connected", "true" if running else "false")
+        label.style().unpolish(label)
+        label.style().polish(label)
+        label.setToolTip(detail)
 
     def open_command_palette(self) -> None:
         dialog = QDialog(self)
@@ -330,5 +345,17 @@ class MainWindow(QMainWindow):
         manager = getattr(providers_page, "_comfy_manager", None)
         if manager is not None:
             manager.shutdown()
+        voicebox_manager = self.ctx.extras.get("voicebox_manager")
+        if voicebox_manager is not None:
+            try:
+                voicebox_manager.stop()
+            except Exception as exc:  # noqa: BLE001 - do not exit with a managed child alive
+                QMessageBox.critical(
+                    self,
+                    "Không thể dừng Voicebox",
+                    f"Ứng dụng chưa đóng để tránh để Voicebox chạy ngầm.\n\n{exc}",
+                )
+                event.ignore()
+                return
         self.ctx.db.dispose()
         event.accept()

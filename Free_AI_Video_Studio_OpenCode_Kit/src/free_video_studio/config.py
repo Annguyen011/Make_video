@@ -45,6 +45,7 @@ class AppConfig:
     ffprobe_path: str = "ffprobe"
     vieneu_command: str | None = None
     vieneu_mode: str = "v3turbo"
+    voicebox_url: str = "http://127.0.0.1:17493"
     local_llm_command: str | None = None
     workspace_dir: Path = field(default_factory=_default_workspace)
     min_free_disk_gib: int = 5
@@ -86,6 +87,7 @@ class AppConfig:
             "FFPROBE_PATH": ("ffprobe_path", str),
             "VIENEU_COMMAND": ("vieneu_command", str),
             "VIENEU_MODE": ("vieneu_mode", str),
+            "VOICEBOX_URL": ("voicebox_url", str),
             "LOCAL_LLM_COMMAND": ("local_llm_command", str),
         }
         for key, (attr, caster) in mapping.items():

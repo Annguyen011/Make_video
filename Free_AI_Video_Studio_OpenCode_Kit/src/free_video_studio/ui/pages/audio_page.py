@@ -21,6 +21,7 @@ from sqlalchemy import select
 from ...domain.errors import StudioError
 from ...infrastructure.db.models import Asset, AudioRights
 from ..context import AppContext
+from ..components import GuidancePanel
 from .common import AssetPicker, show_error
 
 
@@ -32,6 +33,13 @@ class AudioPage(QWidget):
         title = QLabel("Âm thanh")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Âm thanh",
+            "Import nhạc/SFX bạn có quyền sử dụng. Ghi rõ nguồn/license và duyệt (APPROVED) trước khi trộn vào video. "
+            "Mặc định video không có nhạc. Không tách nhạc từ video nếu chưa chứng minh quyền.",
+            action_text="Mở Ghép video",
+            action=lambda: self.window().goto_page("compose") if hasattr(self.window(), "goto_page") else None,
+        ))
         sub = QLabel(
             "Chỉ dùng nhạc/SFX bạn có quyền. Không tự tải nhạc từ mạng. Mặc định video không có nhạc nền."
         )

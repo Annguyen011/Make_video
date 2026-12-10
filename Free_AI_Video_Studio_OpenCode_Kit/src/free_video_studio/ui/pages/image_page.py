@@ -23,6 +23,7 @@ from ...infrastructure.providers.base import ImageRequest
 from ..context import AppContext
 from ..qt_utils import safe_callback
 from ..workers import run_async
+from ..components import GuidancePanel
 from .common import ImagePreview, show_error
 
 
@@ -35,6 +36,14 @@ class ImagePage(QWidget):
         title = QLabel("Tạo ảnh")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Tạo ảnh",
+            "Nhập prompt mô tả ảnh > chọn tỷ lệ/seed > chọn profile T2I (ComfyUI). "
+            "Cần ComfyUI đang chạy và workflow T2I đã được nạp trong AI Engine. "
+            "Nếu chưa có engine, dùng Thư viện để import ảnh có sẵn.",
+            action_text="Mở AI Engine",
+            action=lambda: self.window().goto_page("providers") if hasattr(self.window(), "goto_page") else None,
+        ))
         row = QHBoxLayout()
         left = QVBoxLayout()
         form = QFormLayout()

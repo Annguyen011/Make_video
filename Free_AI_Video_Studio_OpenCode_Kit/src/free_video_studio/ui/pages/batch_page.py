@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ...domain.errors import StudioError
 from ..context import AppContext
+from ..components import GuidancePanel
 from .common import show_error
 
 
@@ -32,6 +33,13 @@ class BatchPage(QWidget):
         title = QLabel("Hàng loạt")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Hàng loạt",
+            "Chuẩn bị CSV/JSON theo mẫu, chọn file và thư mục media. Bấm Xem trước để kiểm tra từng dòng. "
+            "Chỉ dòng hợp lệ mới được chạy. Đường dẫn nguy hiểm (tuyệt đối/../symlink ngoài thư mục) sẽ bị từ chối.",
+            action_text="Mở Hướng dẫn",
+            action=lambda: self.window().goto_page("guide") if hasattr(self.window(), "goto_page") else None,
+        ))
         sub = QLabel(
             "Import CSV V3/legacy hoặc JSON. Mỗi dòng được kiểm tra; chỉ chạy khi bạn xác nhận."
         )

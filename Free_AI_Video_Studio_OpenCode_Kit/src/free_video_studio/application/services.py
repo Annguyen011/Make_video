@@ -38,6 +38,7 @@ class Services:
     batch: BatchService
     worker: TaskWorker
     reload_engine: Callable[[str], None] | None = None
+    reload_speech: Callable[..., None] | None = None
 
 
 def build_services(config: AppConfig, layout: WorkspaceLayout, db: Database) -> Services:
@@ -47,12 +48,22 @@ def build_services(config: AppConfig, layout: WorkspaceLayout, db: Database) -> 
     providers = ProviderRegistry()
     workflows_dir = default_workflows_dir(layout.root)
 
-    if config.vieneu_command:
-        from ..infrastructure.providers.vieneu import VieNeuSpeechProvider
+    # Speech engines (local/free). Prefer Voicebox when available/configured.
+    def reload_speech(url: str | None = None, vieneu_command: str | None = None) -> None:
+        # Rebuild speech providers; keep other providers untouched.
+        providers.speech.clear()
+        vb = (url if url is not None else config.voicebox_url or "").strip()
+        if vb:
+            from ..infrastructure.providers.voicebox import VoiceboxSpeechProvider
 
-        providers.register_speech(
-            VieNeuSpeechProvider(command=config.vieneu_command, mode=config.vieneu_mode)
-        )
+            providers.register_speech(VoiceboxSpeechProvider(base_url=vb))
+        cmd = vieneu_command if vieneu_command is not None else config.vieneu_command
+        if cmd:
+            from ..infrastructure.providers.vieneu import VieNeuSpeechProvider
+
+            providers.register_speech(VieNeuSpeechProvider(command=cmd, mode=config.vieneu_mode))
+
+    reload_speech()
 
     # Local no-AI fallback: always available when FFmpeg exists.
     from ..infrastructure.providers.slideshow import LocalSlideshowProvider
@@ -84,7 +95,7 @@ def build_services(config: AppConfig, layout: WorkspaceLayout, db: Database) -> 
         handoff=handoff,
         export=export,
     )
-    return Services(
+    services = Services(
         config=config,
         layout=layout,
         db=db,
@@ -99,4 +110,6 @@ def build_services(config: AppConfig, layout: WorkspaceLayout, db: Database) -> 
         batch=batch,
         worker=worker,
         reload_engine=reload_engine,
+        reload_speech=reload_speech,
     )
+    return services

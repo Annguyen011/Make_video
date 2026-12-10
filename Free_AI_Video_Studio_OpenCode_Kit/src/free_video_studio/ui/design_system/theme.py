@@ -87,6 +87,56 @@ QProgressBar {{ background: {t.elevated}; color: {t.text}; border: 1px solid {t.
 QProgressBar::chunk {{ background: {t.accent}; border-radius: 5px; }}
 QStatusBar {{ background: {t.sidebar}; color: {t.secondary_text}; border-top: 1px solid {t.border}; }}
 QStatusBar::item {{ border: none; }}
+
+#guideSection {{
+  color: {t.accent}; font-size: 13px; font-weight: 700; letter-spacing: 0.5px;
+  margin-top: 4px; margin-bottom: 8px; padding-left: 2px;
+}}
+#guideStepCard {{
+  background: {t.surface}; border: 1px solid {t.border}; border-radius: 10px;
+  margin: 2px 0;
+}}
+#guideStepNumber {{
+  background: {t.accent}; color: #FFFFFF; border-radius: 16px;
+  font-size: 14px; font-weight: 700;
+}}
+#guideStepTitle {{
+  color: {t.text}; font-size: 13px; font-weight: 700;
+}}
+#guideStepBody {{
+  color: {t.secondary_text}; font-size: 12px;
+}}
+#guideCallout {{
+  background: {t.elevated}; border: 1px solid {t.border}; border-radius: 10px;
+  margin: 4px 0;
+}}
+#guideCallout[calloutKind="info"] {{ border-left: 4px solid {t.information}; }}
+#guideCallout[calloutKind="warn"] {{ border-left: 4px solid {t.warning}; }}
+#guideCallout[calloutKind="tip"] {{ border-left: 4px solid {t.success}; }}
+#guideCalloutIcon {{
+  color: {t.text}; font-size: 13px; font-weight: 700; border: none; background: transparent;
+}}
+#guideCalloutTitle {{
+  color: {t.text}; font-size: 12px; font-weight: 700;
+}}
+#guideCalloutBody {{
+  color: {t.secondary_text}; font-size: 12px;
+}}
+#guideQuickCard {{
+  background: {t.surface}; border: 1px solid {t.border}; border-radius: 10px;
+  margin: 4px 0;
+}}
+#guideQuickBtn {{
+  background: {t.elevated}; color: {t.text}; border: 1px solid {t.border};
+  padding: 7px 14px; border-radius: 8px; font-weight: 650; min-height: 20px;
+}}
+#guideQuickBtn:hover {{
+  background: {t.accent}; color: #FFFFFF; border-color: {t.accent};
+}}
+#guideSearch {{
+  background: {t.elevated}; border: 1px solid {t.border}; border-radius: 8px;
+  padding: 8px 12px; min-height: 20px;
+}}
 """
 
 

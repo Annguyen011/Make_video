@@ -40,6 +40,14 @@ class ProjectPage(QWidget):
         title = QLabel("Dự án")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Dự án",
+            "Tạo dự án mới hoặc import JSON project. Mỗi dự án có nhiều cảnh (scene). "
+            "Sửa prompt sẽ tạo revision; app tự xử lý task liên quan. Bấm chạy để tạo theo pipeline. "
+            "Cần cấu hình AI Engine cho các bước tạo AI.",
+            action_text="Mở Hướng dẫn",
+            action=lambda: self.window().goto_page("guide") if hasattr(self.window(), "goto_page") else None,
+        ))
         sub = QLabel(
             "Import project JSON (schema V3), xem cảnh, sửa prompt, chạy toàn bộ DAG rồi xuất bundle MP4 + manifest."
         )

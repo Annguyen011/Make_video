@@ -624,12 +624,20 @@ class TaskWorker:
         self._transition(task.id, TaskState.PREPARING)
         if self.voice is not None:
             self.voice.assert_can_synthesize(request.get("voice_profile_id"))
+        # For Voicebox preset voices, request stores the remote voice/profile id in preset_id.
+        # For cloned voices, prefer the local reference asset path when available.
+        ref_path = None
+        if request.get("reference_asset_id"):
+            try:
+                ref_path = str(self.assets.get(request["reference_asset_id"]).absolute_path)
+            except Exception:
+                ref_path = None
         speech = SpeechRequest(
             text=request["text"],
             preset_id=request.get("preset_id"),
             voice_profile_id=request.get("voice_profile_id"),
             engine_profile=provider.provider_id,
-            reference_asset_id=request.get("reference_asset_id"),
+            reference_asset_id=ref_path,
             transcript=request.get("transcript"),
         )
         self._transition(task.id, TaskState.SUBMITTING)

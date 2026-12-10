@@ -65,6 +65,10 @@ class OverviewPage(QWidget):
         self.library_btn.setObjectName("secondary")
         self.library_btn.clicked.connect(lambda: self._go("library"))
         actions.addWidget(self.library_btn)
+        self.guide_btn = QPushButton("Hướng dẫn")
+        self.guide_btn.setObjectName("secondary")
+        self.guide_btn.clicked.connect(lambda: self._go("guide"))
+        actions.addWidget(self.guide_btn)
         actions.addStretch(1)
         layout.addLayout(actions)
 

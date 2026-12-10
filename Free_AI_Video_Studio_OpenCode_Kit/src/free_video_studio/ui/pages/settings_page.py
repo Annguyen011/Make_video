@@ -27,6 +27,15 @@ class SettingsPage(QWidget):
         title = QLabel("Cài đặt")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        from ..components import GuidancePanel
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Cài đặt",
+            "Đặt Voicebox URL để dùng giọng nói local miễn phí (mặc định 127.0.0.1:17493). "
+            "Đặt đường dẫn FFmpeg/ffprobe nếu cần. Chọn theme và lưu. "
+            "Lưu xong app sẽ làm mới engine giọng đọc tự động.",
+            action_text="Mở Giọng đọc",
+            action=lambda: self.window().goto_page("voice") if hasattr(self.window(), "goto_page") else None,
+        ))
 
         box = QGroupBox("Chung")
         form = QFormLayout(box)
@@ -44,6 +53,9 @@ class SettingsPage(QWidget):
         form.addRow("FFmpeg", self.ffmpeg_edit)
         self.ffprobe_edit = QLineEdit(ctx.config.ffprobe_path)
         form.addRow("ffprobe", self.ffprobe_edit)
+        self.voicebox_url = QLineEdit(ctx.config.voicebox_url)
+        self.voicebox_url.setPlaceholderText("http://127.0.0.1:17493")
+        form.addRow("Voicebox URL", self.voicebox_url)
         self.log_retention = QLineEdit("5")
         form.addRow("Giữ log (số bản)", self.log_retention)
         layout.addWidget(box)
@@ -80,6 +92,7 @@ class SettingsPage(QWidget):
             self.theme.setCurrentIndex(theme_index if theme_index >= 0 else 0)
             self.ffmpeg_edit.setText(str(get_setting(session, "ffmpeg_path", self.ctx.config.ffmpeg_path)))
             self.ffprobe_edit.setText(str(get_setting(session, "ffprobe_path", self.ctx.config.ffprobe_path)))
+            self.voicebox_url.setText(str(get_setting(session, "voicebox_url", self.ctx.config.voicebox_url)))
             self.log_retention.setText(str(get_setting(session, "log_retention", 5)))
 
     def save(self) -> None:
@@ -87,6 +100,7 @@ class SettingsPage(QWidget):
             set_setting(session, "theme", self.theme.currentData())
             set_setting(session, "ffmpeg_path", self.ffmpeg_edit.text().strip() or "ffmpeg")
             set_setting(session, "ffprobe_path", self.ffprobe_edit.text().strip() or "ffprobe")
+            set_setting(session, "voicebox_url", self.voicebox_url.text().strip() or "http://127.0.0.1:17493")
             try:
                 retention = max(1, int(self.log_retention.text()))
             except ValueError:
@@ -95,4 +109,8 @@ class SettingsPage(QWidget):
         apply_theme = self.ctx.extras.get("apply_theme")
         if callable(apply_theme):
             apply_theme(str(self.theme.currentData()))
-        self.note.setText("Đã lưu cài đặt và áp dụng giao diện ngay.")
+        # Reload speech provider so Voicebox URL takes effect without restart.
+        reload_speech = self.ctx.extras.get("reload_speech")
+        if callable(reload_speech):
+            reload_speech()
+        self.note.setText("Đã lưu cài đặt. Giao diện và engine giọng đọc đã được làm mới.")

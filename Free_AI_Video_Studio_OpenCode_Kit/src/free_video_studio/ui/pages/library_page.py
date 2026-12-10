@@ -20,6 +20,7 @@ from ...domain.errors import StudioError
 from ..context import AppContext
 from ..qt_utils import safe_callback
 from ..workers import run_async
+from ..components import GuidancePanel
 from .common import ImagePreview, format_ms, open_path, show_error
 
 
@@ -31,6 +32,14 @@ class LibraryPage(QWidget):
         title = QLabel("Thư viện")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Thư viện",
+            "Bấm Import để thêm ảnh/video/audio từ máy. Chọn file để xem preview/metadata. "
+            "Với video, có thể bấm ‘Thêm vào Ghép video’ để đưa sang màn Ghép video. "
+            "Thư viện dùng được ngay cả khi chưa có AI.",
+            action_text="Mở Ghép video",
+            action=lambda: self.window().goto_page("compose") if hasattr(self.window(), "goto_page") else None,
+        ))
         buttons = QHBoxLayout()
         self.import_btn = QPushButton("Import tệp…")
         self.import_btn.clicked.connect(self._import)

@@ -25,6 +25,7 @@ from ...domain.errors import StudioError
 from ..context import AppContext
 from ..qt_utils import safe_callback
 from ..workers import run_async
+from ..components import GuidancePanel
 from .common import format_ms, open_path
 
 
@@ -45,6 +46,13 @@ class ComposePage(QWidget):
         title = QLabel("Ghép video")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+        layout.addWidget(GuidancePanel(
+            "Hướng dẫn Ghép video (FFmpeg, không cần AI)",
+            "Thêm clip từ Thư viện > sắp xếp thứ tự > đặt thời lượng/cắt nếu cần > chọn nhạc/giọng (tùy chọn) > bấm Render/Export. "
+            "Kết quả xuất MP4 thật bằng FFmpeg. Đây là luồng local, không gọi API trả phí.",
+            action_text="Mở Thư viện",
+            action=lambda: self.window().goto_page("library") if hasattr(self.window(), "goto_page") else None,
+        ))
         sub = QLabel("Sắp thứ tự, trim từng clip, thêm giọng đọc/nhạc đã duyệt, xuất MP4 thật bằng FFmpeg.")
         sub.setObjectName("muted")
         sub.setWordWrap(True)
