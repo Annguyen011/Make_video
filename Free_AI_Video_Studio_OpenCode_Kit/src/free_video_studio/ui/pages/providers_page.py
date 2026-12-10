@@ -6,7 +6,7 @@ import shlex
 import socket
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, QUrl, Signal
+from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -229,6 +229,9 @@ class ProvidersPage(QWidget):
             ["Provider profile", "Modes", "Pricing", "Health", "License"]
         )
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        for column, width in enumerate((180, 130, 120, 110)):
+            self.table.setColumnWidth(column, width)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -249,10 +252,15 @@ class ProvidersPage(QWidget):
         QTimer.singleShot(0, self._refresh_connection_status)
 
     def _load(self) -> None:
-        with self.ctx.db.session() as session:
-            url = get_setting(session, "comfyui_url", self.ctx.config.comfyui_url)
-            comfy_dir = get_setting(session, "comfyui_dir", "")
-            comfy_cmd = get_setting(session, "comfyui_command", "")
+        try:
+            with self.ctx.db.session() as session:
+                url = get_setting(session, "comfyui_url", self.ctx.config.comfyui_url)
+                comfy_dir = get_setting(session, "comfyui_dir", "")
+                comfy_cmd = get_setting(session, "comfyui_command", "")
+        except Exception:  # noqa: BLE001
+            url = self.ctx.config.comfyui_url
+            comfy_dir = ""
+            comfy_cmd = ""
         self.url_edit.setText(str(url))
         self.comfy_dir_edit.setText(str(comfy_dir or ""))
         if comfy_cmd:
@@ -265,6 +273,7 @@ class ProvidersPage(QWidget):
                 caps_list = self.ctx.services.providers.all_capabilities()
             except Exception:  # noqa: BLE001 - a broken adapter must not break the page
                 caps_list = []
+                self._set_status("bad", "Không đọc được danh sách model. Xem log chi tiết.")
         self.table.setRowCount(len(caps_list))
         self._profile_count = len(caps_list)
         for row, caps in enumerate(caps_list):
@@ -276,7 +285,9 @@ class ProvidersPage(QWidget):
                 caps.license_reference or "chưa xác minh",
             ]
             for col, value in enumerate(values):
-                self.table.setItem(row, col, QTableWidgetItem(str(value)))
+                item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))
+                self.table.setItem(row, col, item)
         if not caps_list:
             self.conn_label.setText(
                 "Chưa có profile nào được nạp. Thư mục workflows/ hiện chưa có profile đã xác minh."
@@ -450,6 +461,10 @@ class ProvidersPage(QWidget):
             self.conn_label.setText(message)
             self.next_step_label.setText(message)
             self._append_comfy_log(f"[app] {message}")
+            # Show friendly notification instead of raw English error
+            mw = self.window()
+            if hasattr(mw, "notify"):
+                mw.notify(f"Lỗi nạp model: {detail}", "error", 6000)
             return
 
         self._apply_connection_status(status)
@@ -514,6 +529,9 @@ class ProvidersPage(QWidget):
             self._set_status("bad", detail)
             self.conn_label.setText(detail)
             self.connection_status_changed.emit(False, detail)
+            mw = self.window()
+            if hasattr(mw, "notify"):
+                mw.notify(detail, "error", 6000)
 
         self._connection_worker = run_async(
             check_engine,
@@ -689,6 +707,9 @@ class ProvidersPage(QWidget):
 
             msg = exc.message_vi if isinstance(exc, StudioError) else str(exc)
             self.conn_label.setText(f"Không lưu được URL: {msg}")
+            mw = self.window()
+            if hasattr(mw, "notify"):
+                mw.notify(f"Lỗi lưu URL model: {msg}", "error", 6000)
             return
         self._load()
         self.conn_label.setText(f"Đã lưu URL ({url}) và nạp lại workflow profiles.")

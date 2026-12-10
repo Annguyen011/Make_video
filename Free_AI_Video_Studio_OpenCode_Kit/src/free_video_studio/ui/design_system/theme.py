@@ -156,12 +156,13 @@ QTabWidget::pane {{
 QTabBar::tab {{
   background: {t.sidebar};
   color: {t.secondary_text};
-  padding: 8px 16px;
+  padding: 8px 12px;
   margin: 2px 2px 0 2px;
   border-top-left-radius: 4px;
   border-top-right-radius: 4px;
   border: 1px solid transparent;
-  min-width: 80px;
+  min-width: 116px;
+  max-width: 220px;
 }}
 QTabBar::tab:selected {{
   background: {t.editor};
@@ -176,12 +177,6 @@ QTabBar::tab:hover:!selected {{
   background: {t.input};
   color: {t.text};
 }}
-QTabBar::tab:closable::selected::close {{
-  image: url(:/close);
-  width: 12px;
-  height: 12px;
-}}
-
 /* ============ Inputs ============ */
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
   background: {t.input};

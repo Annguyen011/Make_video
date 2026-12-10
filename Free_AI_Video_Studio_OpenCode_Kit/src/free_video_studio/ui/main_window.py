@@ -173,11 +173,12 @@ class MainWindow(QMainWindow):
         self._theme_name = str(ctx.extras.get("theme", "dark"))
         self.setWindowTitle("Make_video · Free AI Video Studio")
         self.resize(1400, 900)
-        self.setMinimumSize(1000, 600)
+        self.setMinimumSize(800, 480)
         self._current_page_key: Optional[str] = None
         self._page_tabs: dict[str, int] = {}
         self._tab_to_key: dict[int, str] = {}
         self._activity_items: dict[str, ActivityBarItem] = {}
+        self._page_scroll_areas: dict[str, QScrollArea] = {}
         self.notifications = NotificationManager(self)
 
         # ---------- Menu bar ----------
@@ -233,6 +234,10 @@ class MainWindow(QMainWindow):
         self.tab_widget.setObjectName("mainTabs")
         self.tab_widget.setMovable(True)
         self.tab_widget.setTabsClosable(True)
+        tab_bar = self.tab_widget.tabBar()
+        tab_bar.setUsesScrollButtons(True)
+        tab_bar.setExpanding(False)
+        tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
         self.tab_widget.tabCloseRequested.connect(self._close_tab)
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
         editor_layout.addWidget(self.tab_widget)
@@ -241,8 +246,6 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.pages: dict[str, QWidget] = {}
         self._build_pages()
-        for key in self.pages:
-            self.stack.addWidget(self.pages[key])
         editor_layout.addWidget(self.stack, 1)
 
         middle.addWidget(editor, 1)
@@ -408,7 +411,14 @@ class MainWindow(QMainWindow):
             return None
         page = factory()
         self.pages[key] = page
-        self.stack.addWidget(page)
+        scroll_area = QScrollArea()
+        scroll_area.setObjectName(f"{key}PageScrollArea")
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll_area.setWidget(page)
+        self._page_scroll_areas[key] = scroll_area
+        self.stack.addWidget(scroll_area)
         # Connect page signals to main window once.
         if key == "providers":
             page.connection_status_changed.connect(self._set_comfy_status)  # type: ignore[attr-defined]
@@ -436,13 +446,14 @@ class MainWindow(QMainWindow):
         if page is None:
             return
         # Show page in stack
-        self.stack.setCurrentWidget(page)
+        page_container = self._page_scroll_areas[key]
+        self.stack.setCurrentWidget(page_container)
         # Add tab
         label = next(
             (lbl for k, _icon, lbl, pk in ACTIVITY_BAR_ITEMS if pk == key),
             key.title(),
         )
-        idx = self.tab_widget.addTab(page, label)
+        idx = self.tab_widget.addTab(page_container, label)
         self._page_tabs[key] = idx
         self._tab_to_key[idx] = key
         self.tab_widget.setCurrentIndex(idx)
@@ -467,8 +478,8 @@ class MainWindow(QMainWindow):
         self._tab_to_key = {}
         for i in range(self.tab_widget.count()):
             w = self.tab_widget.widget(i)
-            for k, p in self.pages.items():
-                if p is w:
+            for k, page_container in self._page_scroll_areas.items():
+                if page_container is w:
                     self._tab_to_key[i] = k
                     self._page_tabs[k] = i
                     break
@@ -642,6 +653,10 @@ class MainWindow(QMainWindow):
     def _show_onboarding(self) -> None:
         wizard = OnboardingWizard(self.ctx, self)
         wizard.exec()
+
+    def goto_page(self, key: str) -> None:
+        """Backward-compatible shim: activate activity bar item for given page key."""
+        self._activate_activity(key)
 
     def closeEvent(self, event):  # noqa: N802 - Qt API
         worker = getattr(self.ctx.services, "worker", None) if self.ctx.services else None

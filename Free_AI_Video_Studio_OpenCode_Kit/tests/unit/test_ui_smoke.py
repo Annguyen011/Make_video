@@ -115,6 +115,41 @@ def test_activity_bar_switches_tabs(qtbot, ctx: AppContext) -> None:
     assert voice_tabs <= 1
 
 
+def test_tabs_remain_readable_when_many_pages_are_open(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    win.resize(900, 520)
+    win.show()
+
+    for key in ("home", "explorer", "videocam", "image", "voice", "audio", "editor", "assets"):
+        win._activate_activity(key)
+    qtbot.wait(30)
+
+    tab_bar = win.tab_widget.tabBar()
+    assert tab_bar.usesScrollButtons()
+    assert not tab_bar.expanding()
+    assert tab_bar.elideMode().name == "ElideRight"
+    assert tab_bar.count() == 8
+    assert win.tab_widget.tabText(1) == "Dự án & tài nguyên"
+
+
+def test_ai_models_page_scrolls_in_a_small_window(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    win.resize(820, 500)
+    win.show()
+    win._activate_activity("providers")
+    qtbot.wait(50)
+
+    page = win.pages["providers"]
+    scroll_area = win._page_scroll_areas["providers"]
+    assert isinstance(scroll_area, QScrollArea)
+    assert scroll_area.widget() is page
+    assert scroll_area.verticalScrollBar().maximum() > 0
+    assert page.table.columnCount() == 5  # type: ignore[attr-defined]
+    assert page.table.columnWidth(0) >= 160  # type: ignore[attr-defined]
+
+
 def test_activity_icons_have_contrast_and_scale_with_window(qtbot, ctx: AppContext) -> None:
     win = MainWindow(ctx)
     qtbot.addWidget(win)
