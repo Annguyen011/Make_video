@@ -1,4 +1,7 @@
-"""Centralized colors for the desktop UI."""
+"""Centralized design tokens for the VS Code-inspired UI.
+
+Default theme: VS Code Dark Modern.
+"""
 
 from __future__ import annotations
 
@@ -7,57 +10,83 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class ThemeTokens:
-    background: str
-    sidebar: str
-    surface: str
-    elevated: str
-    border: str
-    accent: str
-    accent_hover: str
-    text: str
-    secondary_text: str
-    muted_text: str
+    # Core surfaces
+    background: str       # Main window background
+    activity_bar: str     # Left activity bar
+    sidebar: str          # Explorer / settings sidebar
+    editor: str           # Central editor background
+    input: str            # Text input / combobox background
+    border: str           # Subtle borders
+    # Text
+    text: str             # Primary text
+    secondary_text: str   # Secondary / muted text
+    disabled_text: str    # Disabled text
+    # Accents
+    accent: str           # Primary accent (VS Code blue)
+    accent_hover: str     # Accent hover
+    accent_active: str    # Active selection
+    # Status
     success: str
     warning: str
     error: str
     information: str
+    # Selection
     selection: str
+    # Badges / status indicators
+    status_ok: str
+    status_busy: str
+    status_error: str
+    status_idle: str
 
 
+# VS Code Dark Modern
 DARK = ThemeTokens(
-    background="#0C0E13",
-    sidebar="#10121A",
-    surface="#151822",
-    elevated="#1C202B",
-    border="#2B3040",
-    accent="#7862EC",
-    accent_hover="#8975F5",
-    text="#F3F4F8",
-    secondary_text="#B4BAC8",
-    muted_text="#9299AA",
-    success="#43C59E",
-    warning="#F2BE74",
-    error="#F87171",
-    information="#77A8F8",
-    selection="#302B55",
+    background="#1E1E1E",
+    activity_bar="#181818",
+    sidebar="#252526",
+    editor="#1F1F1F",
+    input="#313131",
+    border="#3C3C3C",
+    text="#CCCCCC",
+    secondary_text="#969696",
+    disabled_text="#6A6A6A",
+    accent="#007ACC",
+    accent_hover="#006CA3",
+    accent_active="#005A9E",
+    success="#4EC9B0",
+    warning="#CCA700",
+    error="#F44747",
+    information="#3794FF",
+    selection="#3E3E42",
+    status_ok="#4EC9B0",
+    status_busy="#CCA700",
+    status_error="#F44747",
+    status_idle="#969696",
 )
 
+# Light theme (VS Code Light Modern)
 LIGHT = ThemeTokens(
-    background="#F4F5F9",
-    sidebar="#ECEEF4",
-    surface="#FFFFFF",
-    elevated="#F8F9FC",
-    border="#D8DBE5",
-    accent="#6553D8",
-    accent_hover="#5441C6",
-    text="#191B24",
-    secondary_text="#444958",
-    muted_text="#697080",
-    success="#087A55",
-    warning="#805000",
-    error="#B4232D",
-    information="#245CB0",
-    selection="#E5E0FF",
+    background="#FFFFFF",
+    activity_bar="#F3F3F3",
+    sidebar="#F9F9FA",
+    editor="#FFFFFF",
+    input="#F3F3F3",
+    border="#D4D4D4",
+    text="#333333",
+    secondary_text="#666666",
+    disabled_text="#999999",
+    accent="#006CCF",
+    accent_hover="#005A9E",
+    accent_active="#004578",
+    success="#0E8A5C",
+    warning="#B8860B",
+    error="#C42B1C",
+    information="#007ACC",
+    selection="#E5E5E5",
+    status_ok="#0E8A5C",
+    status_busy="#B8860B",
+    status_error="#C42B1C",
+    status_idle="#999999",
 )
 
 

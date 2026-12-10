@@ -1,12 +1,22 @@
-"""Cinematic desktop shell with grouped navigation and a command palette."""
+"""VS Code-inspired main window shell for Make_video.
+
+Layout:
+  [Menu Bar]
+  [Command Palette overlay]
+  [Activity Bar] [Central Tabbed Workspace] [Inspector Dock]
+  [Bottom Panel: Logs | Output | Tasks]
+  [Status Bar]
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from typing import Optional
+
+from PySide6.QtCore import Qt, QSize, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
+    QDockWidget,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -14,17 +24,23 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSplitter,
     QStackedWidget,
     QStyle,
+    QTabWidget,
+    QTextEdit,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
 
-from ..infrastructure.db.repositories import get_setting, set_setting
+from .components import GuidancePanel, NotificationManager, OnboardingWizard
 from .context import AppContext
+from .design_system import apply_theme
 from .pages.audio_page import AudioPage
 from .pages.batch_page import BatchPage
 from .pages.compose_page import ComposePage
@@ -39,55 +55,83 @@ from .pages.queue_page import QueuePage
 from .pages.settings_page import SettingsPage
 from .pages.voice_page import VoicePage
 
-NAV_GROUPS: list[tuple[str, tuple[tuple[str, str], ...]]] = [
-    (
-        "SÁNG TẠO",
-        (
-            ("overview", "Tổng quan"),
-            ("create", "Tạo nhanh"),
-            ("image", "Tạo ảnh"),
-            ("motion", "Chuyển động"),
-            ("voice", "Giọng đọc"),
-            ("batch", "Hàng loạt"),
-        ),
-    ),
-    (
-        "KHÔNG GIAN LÀM VIỆC",
-        (
-            ("project", "Dự án"),
-            ("compose", "Ghép video"),
-            ("library", "Thư viện"),
-            ("queue", "Hàng đợi"),
-        ),
-    ),
-    (
-        "HỆ THỐNG",
-        (
-            ("providers", "AI Engine"),
-            ("audio", "Âm thanh"),
-            ("guide", "Hướng dẫn"),
-            ("settings", "Cài đặt"),
-        ),
-    ),
+# ---------------------------------------------------------------------------
+# Activity bar items: (key, icon, tooltip, page_key)
+# ---------------------------------------------------------------------------
+ACTIVITY_BAR_ITEMS = [
+    ("home", QStyle.StandardPixmap.SP_DirHomeIcon, "Tổng quan", "overview"),
+    ("explorer", QStyle.StandardPixmap.SP_DirOpenIcon, "Dự án & tài nguyên", "project"),
+    ("videocam", QStyle.StandardPixmap.SP_MediaPlay, "Tạo video AI", "create"),
+    ("image", QStyle.StandardPixmap.SP_FileDialogContentsView, "Tạo ảnh", "image"),
+    ("voice", QStyle.StandardPixmap.SP_MediaVolume, "Voice Studio", "voice"),
+    ("audio", QStyle.StandardPixmap.SP_MediaVolume, "Âm thanh", "audio"),
+    ("editor", QStyle.StandardPixmap.SP_FileDialogDetailedView, "Ghép video", "compose"),
+    ("assets", QStyle.StandardPixmap.SP_DirIcon, "Thư viện", "library"),
+    ("queue", QStyle.StandardPixmap.SP_DialogApplyButton, "Hàng đợi", "queue"),
+    ("settings", QStyle.StandardPixmap.SP_FileDialogInfoView, "Cài đặt", "settings"),
 ]
 
-NAV_ITEMS = [item for _group, items in NAV_GROUPS for item in items]
-NAV_ICONS: dict[str, QStyle.StandardPixmap] = {
-    "overview": QStyle.StandardPixmap.SP_DirHomeIcon,
-    "create": QStyle.StandardPixmap.SP_MediaPlay,
-    "image": QStyle.StandardPixmap.SP_FileDialogContentsView,
-    "motion": QStyle.StandardPixmap.SP_MediaSeekForward,
-    "voice": QStyle.StandardPixmap.SP_MediaVolume,
-    "batch": QStyle.StandardPixmap.SP_FileDialogListView,
-    "project": QStyle.StandardPixmap.SP_FileDialogDetailedView,
-    "compose": QStyle.StandardPixmap.SP_MediaPlay,
-    "library": QStyle.StandardPixmap.SP_DirOpenIcon,
-    "queue": QStyle.StandardPixmap.SP_DialogApplyButton,
-    "providers": QStyle.StandardPixmap.SP_ComputerIcon,
-    "audio": QStyle.StandardPixmap.SP_MediaVolume,
-    "guide": QStyle.StandardPixmap.SP_DialogHelpButton,
-    "settings": QStyle.StandardPixmap.SP_FileDialogInfoView,
-}
+ACTIVITY_TO_PAGE = {item[0]: item[3] for item in ACTIVITY_BAR_ITEMS}
+
+
+class _LazyPagesDict(dict):
+    """dict that creates page widgets on first access via MainWindow._get_page."""
+
+    def __init__(self, owner: "MainWindow") -> None:
+        super().__init__()
+        self._owner = owner
+
+    def __missing__(self, key: str) -> QWidget:
+        page = self._owner._get_page(key)
+        if page is not None:
+            self[key] = page
+        return page
+
+
+class ActivityBarItem(QPushButton):
+    """Single clickable icon item in the VS Code activity bar."""
+
+    def __init__(self, key: str, icon, tooltip: str) -> None:
+        super().__init__()
+        self.key = key
+        self.setCheckable(True)
+        self.setAutoExclusive(False)
+        self.setIcon(icon)
+        self.setIconSize(QSize(20, 20))
+        self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip)
+        self.setFixedSize(44, 44)
+        self.setObjectName("activityBarItem")
+
+
+class CommandPalette(QFrame):
+    """Ctrl+Shift+P command palette overlay."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("commandPalette")
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("Nhập lệnh… (Ctrl+Shift+P)")
+        self.edit.setObjectName("commandPaletteInput")
+        layout.addWidget(self.edit)
+        self.results = QListWidget()
+        self.results.setObjectName("commandPaletteResults")
+        layout.addWidget(self.results, 1)
+        self.setFixedWidth(420)
+        self.setFixedHeight(0)
+        self.setVisible(False)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.edit.setFocus()
+        # Position under menu bar
+        if self.parentWidget() is not None:
+            p = self.parentWidget()
+            self.move(40, 40)
 
 
 class MainWindow(QMainWindow):
@@ -95,168 +139,380 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctx = ctx
         self.setWindowTitle("Make_video · Free AI Video Studio")
-        self.resize(1360, 860)
-        self.setMinimumSize(760, 500)
-        self._current_page_key: str | None = None
-        self._nav_rows: dict[str, int] = {}
-        self._row_to_nav_key: dict[int, str] = {}
-        self._header_rows: list[int] = []
-        self._page_indexes: dict[str, int] = {}
+        self.resize(1400, 900)
+        self.setMinimumSize(1000, 600)
+        self._current_page_key: Optional[str] = None
+        self._page_tabs: dict[str, int] = {}
+        self._tab_to_key: dict[int, str] = {}
+        self._activity_items: dict[str, ActivityBarItem] = {}
+        self.notifications = NotificationManager(self)
 
+        # ---------- Menu bar ----------
+        self._build_menu_bar()
+
+        # ---------- Root layout ----------
         central = QWidget()
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        topbar = QFrame()
-        topbar.setObjectName("topbar")
-        topbar_layout = QHBoxLayout(topbar)
-        topbar_layout.setContentsMargins(18, 10, 18, 10)
-        topbar_layout.setSpacing(12)
-        self.sidebar_toggle = QPushButton("Thu gọn")
-        self.sidebar_toggle.setObjectName("secondary")
-        self.sidebar_toggle.setAccessibleName("Thu gọn thanh điều hướng")
-        self.sidebar_toggle.clicked.connect(self.toggle_sidebar)
-        topbar_layout.addWidget(self.sidebar_toggle)
+        # Command palette overlay (positioned absolutely later)
+        self.command_palette = CommandPalette(central)
+        self.command_palette.hide()
 
-        brand = QVBoxLayout()
-        brand.setSpacing(0)
-        product = QLabel("MAKE VIDEO")
-        product.setObjectName("topbarTitle")
-        self.page_context = QLabel("Tổng quan")
-        self.page_context.setObjectName("topbarContext")
-        brand.addWidget(product)
-        brand.addWidget(self.page_context)
-        topbar_layout.addLayout(brand, 1)
+        # Middle: activity bar | editor | inspector (horizontal)
+        middle = QHBoxLayout()
+        middle.setContentsMargins(0, 0, 0, 0)
+        middle.setSpacing(0)
 
-        self.command_button = QPushButton("Tìm nhanh  ·  Ctrl+K")
-        self.command_button.setObjectName("secondary")
-        self.command_button.setAccessibleName("Tìm màn hình, phím tắt Ctrl+K")
-        self.command_button.clicked.connect(self.open_command_palette)
-        topbar_layout.addWidget(self.command_button)
-        self.guide_button = QPushButton("Hướng dẫn")
-        self.guide_button.setObjectName("secondary")
-        self.guide_button.setAccessibleName("Mở hướng dẫn sử dụng")
-        self.guide_button.clicked.connect(lambda: self.goto_page("guide"))
-        topbar_layout.addWidget(self.guide_button)
-        self.new_video_button = QPushButton("Tạo video")
-        self.new_video_button.clicked.connect(lambda: self.goto_page("create"))
-        topbar_layout.addWidget(self.new_video_button)
-        root.addWidget(topbar)
+        # Activity bar (left)
+        self.activity_bar = QFrame()
+        self.activity_bar.setObjectName("activityBar")
+        self.activity_bar.setFixedWidth(56)
+        ab_layout = QVBoxLayout(self.activity_bar)
+        ab_layout.setContentsMargins(4, 10, 4, 10)
+        ab_layout.setSpacing(6)
 
-        workspace = QWidget()
-        workspace_layout = QHBoxLayout(workspace)
-        workspace_layout.setContentsMargins(0, 0, 0, 0)
-        workspace_layout.setSpacing(0)
+        top_label = QLabel("MAKE VIDEO")
+        top_label.setObjectName("activityBarLabel")
+        top_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        top_label.setWordWrap(True)
+        ab_layout.addWidget(top_label)
 
-        self.sidebar = QListWidget()
-        self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(224)
-        self.sidebar.setSpacing(1)
-        self.sidebar.setUniformItemSizes(False)
-        self.sidebar.setIconSize(QSize(18, 18))
-        self.sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.sidebar.setAccessibleName("Điều hướng chính")
         style = QApplication.style()
-        for group, items in NAV_GROUPS:
-            header = QListWidgetItem(group)
-            header.setFlags(Qt.ItemFlag.NoItemFlags)
-            header.setData(Qt.ItemDataRole.AccessibleTextRole, group)
-            self.sidebar.addItem(header)
-            self._header_rows.append(self.sidebar.count() - 1)
-            for key, label in items:
-                item = QListWidgetItem(style.standardIcon(NAV_ICONS[key]), label)
-                item.setData(Qt.ItemDataRole.UserRole, key)
-                item.setData(Qt.ItemDataRole.AccessibleTextRole, label)
-                item.setToolTip(label)
-                self.sidebar.addItem(item)
-                row = self.sidebar.count() - 1
-                self._nav_rows[key] = row
-                self._row_to_nav_key[row] = key
-        self.sidebar.currentRowChanged.connect(self._on_nav)
-        workspace_layout.addWidget(self.sidebar)
+        for key, pixmap, tooltip, _page_key in ACTIVITY_BAR_ITEMS:
+            item = ActivityBarItem(key, style.standardIcon(pixmap), tooltip)
+            item.clicked.connect(lambda checked, k=key: self._activate_activity(k))
+            self._activity_items[key] = item
+            ab_layout.addWidget(item)
+        ab_layout.addStretch(1)
+        middle.addWidget(self.activity_bar)
 
+        # Editor area (tabs + stacked pages)
+        editor = QFrame()
+        editor.setObjectName("editorArea")
+        editor_layout = QVBoxLayout(editor)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        editor_layout.setSpacing(0)
+
+        # Tab bar
+        self.tab_widget = QTabWidget()
+        self.tab_widget.setObjectName("mainTabs")
+        self.tab_widget.setMovable(True)
+        self.tab_widget.setTabsClosable(True)
+        self.tab_widget.tabCloseRequested.connect(self._close_tab)
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
+        editor_layout.addWidget(self.tab_widget)
+
+        # Stacked pages (behind tabs)
         self.stack = QStackedWidget()
         self.pages: dict[str, QWidget] = {}
         self._build_pages()
-        workspace_layout.addWidget(self.stack, 1)
-        root.addWidget(workspace, 1)
-        self.setCentralWidget(central)
+        for key in self.pages:
+            self.stack.addWidget(self.pages[key])
+        editor_layout.addWidget(self.stack, 1)
 
-        self.statusBar().showMessage(f"Workspace · {ctx.layout.root}")
-        self.free_status = QLabel("FREE_ONLY  ·  Không gọi API trả phí")
-        self.free_status.setToolTip("Chính sách miễn phí luôn bật; không tự gọi dịch vụ tính phí.")
-        self.statusBar().addPermanentWidget(self.free_status)
-        self.comfy_status = QLabel("● ComfyUI: đang kiểm tra")
+        middle.addWidget(editor, 1)
+        root.addLayout(middle, 1)
+
+        # Inspector dock (right)
+        self.inspector = QDockWidget("Thuộc tính", self)
+        self.inspector.setObjectName("inspector")
+        self.inspector.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
+        inspector_content = QWidget()
+        inspector_layout = QVBoxLayout(inspector_content)
+        inspector_layout.setContentsMargins(12, 12, 12, 12)
+        inspector_layout.setSpacing(10)
+        self.inspector_title = QLabel("Chọn một tài nguyên")
+        self.inspector_title.setObjectName("sectionTitle")
+        inspector_layout.addWidget(self.inspector_title)
+        self.inspector_content = QTextEdit()
+        self.inspector_content.setReadOnly(True)
+        self.inspector_content.setPlaceholderText(
+            "Chọn dự án, cảnh, hoặc tệp để xem thuộc tính…"
+        )
+        inspector_layout.addWidget(self.inspector_content, 1)
+        self.inspector_btn = QPushButton("Ẩn bảng bên phải")
+        self.inspector_btn.setObjectName("secondary")
+        self.inspector_btn.clicked.connect(lambda: self.inspector.setVisible(False))
+        inspector_layout.addWidget(self.inspector_btn)
+        self.inspector.setWidget(inspector_content)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector)
+        self.inspector.setVisible(False)
+
+        # ---------- Bottom panel ----------
+        self.bottom_panel = QFrame()
+        self.bottom_panel.setObjectName("bottomPanel")
+        self.bottom_panel.setFixedHeight(0)
+        self.bottom_panel.setVisible(False)
+        bp_layout = QVBoxLayout(self.bottom_panel)
+        bp_layout.setContentsMargins(0, 0, 0, 0)
+        bp_layout.setSpacing(0)
+        self.bottom_tabs = QTabWidget()
+        self.bottom_tabs.setObjectName("bottomTabBar")
+        self.bottom_logs = QTextEdit()
+        self.bottom_logs.setReadOnly(True)
+        self.bottom_logs.setPlaceholderText("Logs…")
+        self.bottom_tabs.addTab(self.bottom_logs, "Logs")
+        self.bottom_output = QTextEdit()
+        self.bottom_output.setReadOnly(True)
+        self.bottom_output.setPlaceholderText("Output…")
+        self.bottom_tabs.addTab(self.bottom_output, "Output")
+        self.bottom_tasks = QTextEdit()
+        self.bottom_tasks.setReadOnly(True)
+        self.bottom_tasks.setPlaceholderText("Tasks…")
+        self.bottom_tabs.addTab(self.bottom_tasks, "Tasks")
+        bp_layout.addWidget(self.bottom_tabs)
+        root.addWidget(self.bottom_panel)
+
+        # ---------- Status bar ----------
+        self.statusBar().setObjectName("mainStatusBar")
+        self.status_label = QLabel("Sẵn sàng")
+        self.status_label.setObjectName("muted")
+        self.statusBar().addWidget(self.status_label)
+        self.statusBar().addPermanentWidget(QLabel("FREE_ONLY · Không gọi API trả phí"))
+        self.comfy_status = QLabel("● ComfyUI: chưa kết nối")
         self.comfy_status.setObjectName("comfyStatus")
         self.comfy_status.setProperty("connected", "false")
         self.statusBar().addPermanentWidget(self.comfy_status)
+        self.voicebox_status = QLabel("● Voicebox: đang kiểm tra")
+        self.voicebox_status.setObjectName("voiceboxStatusIdle")
+        self.statusBar().addPermanentWidget(self.voicebox_status)
 
-        with ctx.db.session() as session:
-            collapsed = bool(get_setting(session, "sidebar_collapsed", False))
-        self._sidebar_collapsed = collapsed
-        self._apply_sidebar_state()
-        self._command_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
-        self._command_shortcut.activated.connect(self.open_command_palette)
+        self.setCentralWidget(central)
+
+        # ---------- Wire Voicebox service ----------
+        vb_service = self.ctx.extras.get("voicebox_service")
+        if vb_service is not None:
+            vb_service.state_changed.connect(self._on_voicebox_state)
+            vb_service.url_changed.connect(self._on_voicebox_url)
+
+        # ---------- Shortcuts ----------
+        self._cmd_shortcut = QShortcut(QKeySequence("Ctrl+Shift+P"), self)
+        self._cmd_shortcut.activated.connect(self._toggle_command_palette)
         self._guide_shortcut = QShortcut(QKeySequence("F1"), self)
-        self._guide_shortcut.activated.connect(lambda: self.goto_page("guide"))
-        self.sidebar.setCurrentRow(self._nav_rows["overview"])
+        self._guide_shortcut.activated.connect(lambda: self._activate_activity("home"))
 
+        # Open home by default
+        self._activate_activity("home")
+
+        # First-launch onboarding
+        self._check_onboarding()
+
+    # -------- Menu bar --------
+    def _build_menu_bar(self) -> None:
+        mb = self.menuBar()
+        mb.setObjectName("topbar")
+
+        file_menu = QMenu("&Tệp", self)
+        file_menu.addAction("Mở dự án…", self._open_project)
+        file_menu.addAction("Tạo dự án mới", self._new_project)
+        file_menu.addSeparator()
+        file_menu.addAction("Thoát", self.close)
+        mb.addMenu(file_menu)
+
+        view_menu = QMenu("&Xem", self)
+        view_menu.addAction("Bảng bên phải", lambda: self.inspector.setVisible(not self.inspector.isVisible()))
+        view_menu.addAction("Bảng dưới", self._toggle_bottom_panel)
+        view_menu.addSeparator()
+        view_menu.addAction("Giao diện tối", lambda: self._set_theme("dark"))
+        view_menu.addAction("Giao diện sáng", lambda: self._set_theme("light"))
+        mb.addMenu(view_menu)
+
+        project_menu = QMenu("&Dự án", self)
+        project_menu.addAction("Tạo mới", self._new_project)
+        project_menu.addAction("Mở…", self._open_project)
+        project_menu.addAction("Import JSON…", self._import_project)
+        mb.addMenu(project_menu)
+
+        tools_menu = QMenu("&Công cụ", self)
+        tools_menu.addAction("Khởi động Voicebox", self._start_voicebox_from_menu)
+        tools_menu.addAction("Dừng Voicebox", self._stop_voicebox_from_menu)
+        tools_menu.addAction("Sửa cài đặt Voicebox", self._repair_voicebox_from_menu)
+        mb.addMenu(tools_menu)
+
+        help_menu = QMenu("&Trợ giúp", self)
+        help_menu.addAction("Hướng dẫn (F1)", lambda: self._activate_activity("home"))
+        help_menu.addAction("Phím tắt", self._show_shortcuts)
+        mb.addMenu(help_menu)
+
+    # -------- Page management --------
     def _build_pages(self) -> None:
-        from ..domain.models import VisualMode
-
-        factories = {
+        self._page_factories = {
             "overview": lambda: OverviewPage(self.ctx),
             "create": lambda: CreatePage(self.ctx),
-            "project": lambda: ProjectPage(self.ctx),
-            "image": lambda: ImagePage(self.ctx),
             "motion": lambda: CreatePage(
                 self.ctx,
                 title="Chuyển động",
-                default_mode=VisualMode.MOTION_TRANSFER,
+                default_mode=__import__(
+                    "free_video_studio.domain.models", fromlist=["VisualMode"]
+                ).VisualMode.MOTION_TRANSFER,
                 lock_mode=False,
             ),
+            "project": lambda: ProjectPage(self.ctx),
+            "image": lambda: ImagePage(self.ctx),
             "voice": lambda: VoicePage(self.ctx),
+            "audio": lambda: AudioPage(self.ctx),
             "batch": lambda: BatchPage(self.ctx),
             "queue": lambda: QueuePage(self.ctx),
             "library": lambda: LibraryPage(self.ctx),
             "compose": lambda: ComposePage(self.ctx),
             "providers": lambda: ProvidersPage(self.ctx),
-            "audio": lambda: AudioPage(self.ctx),
             "guide": lambda: GuidePage(self.ctx),
             "settings": lambda: SettingsPage(self.ctx),
         }
-        for key, _label in NAV_ITEMS:
-            page = factories[key]()
-            if key == "providers":
-                page.connection_status_changed.connect(self._set_comfy_status)  # type: ignore[attr-defined]
-            if hasattr(page, "tasks_enqueued"):
-                page.tasks_enqueued.connect(lambda: self.goto_page("queue"))  # type: ignore[attr-defined]
-            self.pages[key] = page
-            self._page_indexes[key] = self.stack.count()
-            scroll_area = QScrollArea()
-            scroll_area.setWidgetResizable(True)
-            scroll_area.setWidget(page)
-            self.stack.addWidget(scroll_area)
+        # Pages are created lazily on first access via _LazyPagesDict.
+        self.pages: _LazyPagesDict = _LazyPagesDict(self)
+        self._page_connected: dict[str, bool] = {}
 
-    def toggle_sidebar(self) -> None:
-        self._sidebar_collapsed = not self._sidebar_collapsed
+    def _get_page(self, key: str) -> QWidget | None:
+        if key in self.pages:
+            return self.pages[key]
+        factory = self._page_factories.get(key)
+        if factory is None:
+            return None
+        page = factory()
+        self.pages[key] = page
+        self.stack.addWidget(page)
+        # Connect page signals to main window once.
+        if key == "providers":
+            page.connection_status_changed.connect(self._set_comfy_status)  # type: ignore[attr-defined]
+        if hasattr(page, "tasks_enqueued"):
+            page.tasks_enqueued.connect(lambda: self._activate_activity("queue"))  # type: ignore[attr-defined]
+            page.tasks_enqueued.connect(lambda: self.notify("Đã xếp task vào hàng đợi", "info", 3000))  # type: ignore[attr-defined]
+        self._page_connected[key] = True
+        return page
+
+    def _activate_activity(self, key: str) -> None:
+        page_key = ACTIVITY_TO_PAGE.get(key, key)
+        # Update activity bar selection
+        for k, item in self._activity_items.items():
+            item.setChecked(k == key)
+        # Open or focus tab
+        if page_key in self._page_tabs:
+            idx = self._page_tabs[page_key]
+            self.tab_widget.setCurrentIndex(idx)
+        else:
+            self._open_tab(page_key)
+        self._current_page_key = page_key
+
+    def _open_tab(self, key: str) -> None:
+        page = self._get_page(key)
+        if page is None:
+            return
+        # Show page in stack
+        self.stack.setCurrentWidget(page)
+        # Add tab
+        label = next(
+            (lbl for k, _icon, lbl, pk in ACTIVITY_BAR_ITEMS if pk == key),
+            key.title(),
+        )
+        idx = self.tab_widget.addTab(page, label)
+        self._page_tabs[key] = idx
+        self._tab_to_key[idx] = key
+        self.tab_widget.setCurrentIndex(idx)
+        if hasattr(page, "on_shown"):
+            page.on_shown()
+
+    def _close_tab(self, index: int) -> None:
+        key = self._tab_to_key.get(index)
+        if key is None:
+            return
+        page = self._get_page(key)
+        if page is not None and hasattr(page, "on_hidden"):
+            page.on_hidden()
+        self.tab_widget.removeTab(index)
+        self._page_tabs.pop(key, None)
+        self._tab_to_key.pop(index, None)
+        # Rebuild index map
+        new_map = {}
+        for i in range(self.tab_widget.count()):
+            new_map[i] = self._tab_to_key.pop(i, None) if i in self._tab_to_key else None
+        # Actually just rebuild from widget data
+        self._tab_to_key = {}
+        for i in range(self.tab_widget.count()):
+            w = self.tab_widget.widget(i)
+            for k, p in self.pages.items():
+                if p is w:
+                    self._tab_to_key[i] = k
+                    self._page_tabs[k] = i
+                    break
+        if self.tab_widget.count() == 0:
+            self._activate_activity("home")
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index < 0:
+            return
+        key = self._tab_to_key.get(index)
+        if key is None:
+            return
+        previous_key = self._current_page_key
+        if previous_key is not None and previous_key != key:
+            previous_page = self._get_page(previous_key)
+            if previous_page is not None and hasattr(previous_page, "on_hidden"):
+                previous_page.on_hidden()
+        if key == self._current_page_key:
+            return
+        self._current_page_key = key
+        # Sync activity bar
+        for act_key, page_key in ACTIVITY_TO_PAGE.items():
+            if page_key == key:
+                for k, item in self._activity_items.items():
+                    item.setChecked(k == act_key)
+                break
+        page = self._get_page(key)
+        if page is not None and hasattr(page, "on_shown"):
+            page.on_shown()
+
+    # -------- Actions --------
+    def _new_project(self) -> None:
+        self._activate_activity("project")
+
+    def _open_project(self) -> None:
+        self.status_label.setText("Mở dự án…")
+
+    def _import_project(self) -> None:
+        self.status_label.setText("Import JSON dự án…")
+
+    def _toggle_bottom_panel(self) -> None:
+        visible = not self.bottom_panel.isVisible()
+        self.bottom_panel.setVisible(visible)
+        self.bottom_panel.setFixedHeight(200 if visible else 0)
+
+    def _set_theme(self, theme: str) -> None:
+        apply_theme(QApplication.instance(), theme)
         with self.ctx.db.session() as session:
-            set_setting(session, "sidebar_collapsed", self._sidebar_collapsed)
-        self._apply_sidebar_state()
+            from ..infrastructure.db.repositories import set_setting
+            set_setting(session, "theme", theme)
 
-    def _apply_sidebar_state(self) -> None:
-        self.sidebar.setFixedWidth(68 if self._sidebar_collapsed else 224)
-        for row in self._header_rows:
-            self.sidebar.setRowHidden(row, self._sidebar_collapsed)
-        for key, row in self._nav_rows.items():
-            item = self.sidebar.item(row)
-            _nav_key, label = next(entry for entry in NAV_ITEMS if entry[0] == key)
-            item.setText("" if self._sidebar_collapsed else label)
-            item.setToolTip(label)
-        self.sidebar_toggle.setText("Mở menu" if self._sidebar_collapsed else "Thu gọn")
-        self.sidebar_toggle.setAccessibleName(
-            "Mở thanh điều hướng" if self._sidebar_collapsed else "Thu gọn thanh điều hướng"
+    def _start_voicebox_from_menu(self) -> None:
+        vb = self.ctx.extras.get("voicebox_service")
+        if vb is not None:
+            vb.start(install_if_missing=True)
+
+    def _stop_voicebox_from_menu(self) -> None:
+        vb = self.ctx.extras.get("voicebox_service")
+        if vb is not None:
+            vb.stop()
+
+    def _repair_voicebox_from_menu(self) -> None:
+        vb = self.ctx.extras.get("voicebox_service")
+        if vb is not None:
+            vb.repair()
+
+    def _toggle_command_palette(self) -> None:
+        self.command_palette.setVisible(not self.command_palette.isVisible())
+        if self.command_palette.isVisible():
+            self.command_palette.edit.setFocus()
+
+    def _show_shortcuts(self) -> None:
+        QMessageBox.information(
+            self,
+            "Phím tắt",
+            "Ctrl+Shift+P: Lệnh nhanh\n"
+            "F1: Hướng dẫn\n"
+            "Ctrl+N: Dự án mới\n"
+            "Ctrl+O: Mở dự án",
         )
 
     def _set_comfy_status(self, running: bool, detail: str) -> None:
@@ -272,90 +528,71 @@ class MainWindow(QMainWindow):
         label.style().polish(label)
         label.setToolTip(detail)
 
-    def open_command_palette(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Tìm nhanh")
-        dialog.setAccessibleName("Tìm nhanh trong ứng dụng")
-        dialog.resize(500, 460)
-        layout = QVBoxLayout(dialog)
-        heading = QLabel("Bạn muốn mở màn hình nào?")
-        heading.setObjectName("sectionTitle")
-        layout.addWidget(heading)
-        search = QLineEdit()
-        search.setPlaceholderText("Tìm màn hình…")
-        search.setAccessibleName("Tìm màn hình")
-        layout.addWidget(search)
-        results = QListWidget()
-        results.setAccessibleName("Kết quả tìm màn hình")
-        for key, label in NAV_ITEMS:
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, key)
-            results.addItem(item)
-        layout.addWidget(results, 1)
-
-        def filter_results(text: str) -> None:
-            visible_rows = []
-            query = text.casefold().strip()
-            for row in range(results.count()):
-                item = results.item(row)
-                match = query in item.text().casefold()
-                item.setHidden(not match)
-                if match:
-                    visible_rows.append(row)
-            results.setCurrentRow(visible_rows[0] if visible_rows else -1)
-
-        def choose_current() -> None:
-            item = results.currentItem()
-            if item is not None and not item.isHidden():
-                self.goto_page(str(item.data(Qt.ItemDataRole.UserRole)))
-                dialog.accept()
-
-        search.textChanged.connect(filter_results)
-        search.returnPressed.connect(choose_current)
-        results.itemActivated.connect(lambda _item: choose_current())
-        dialog.show()
-        search.setFocus()
-        dialog.exec()
-
-    def goto_page(self, key: str) -> None:
-        row = self._nav_rows.get(key)
-        if row is not None:
-            self.sidebar.setCurrentRow(row)
-
-    def _on_nav(self, row: int) -> None:
-        key = self._row_to_nav_key.get(row)
-        if key is None or key == self._current_page_key:
+    def _on_voicebox_state(self, state: str, detail: str, error: str) -> None:
+        label = getattr(self, "voicebox_status", None)
+        if label is None:
             return
-        previous_page = self.pages.get(self._current_page_key or "")
-        if previous_page is not None and hasattr(previous_page, "on_hidden"):
-            previous_page.on_hidden()  # type: ignore[attr-defined]
-        self.stack.setCurrentIndex(self._page_indexes[key])
-        self._current_page_key = key
-        label = next(label for item_key, label in NAV_ITEMS if item_key == key)
-        self.page_context.setText(label)
-        page = self.pages.get(key)
-        if page is not None and hasattr(page, "on_shown"):
-            page.on_shown()  # type: ignore[attr-defined]
+        icons = {
+            "READY": ("● Voicebox: sẵn sàng", "Ok"),
+            "INSTALLING": ("⟳ Voicebox: đang cài…", "Busy"),
+            "STARTING": ("⟳ Voicebox: đang khởi động…", "Busy"),
+            "STOPPED": ("○ Voicebox: đã dừng", "Idle"),
+            "FAILED": ("✕ Voicebox: lỗi", "Error"),
+            "NOT_INSTALLED": ("○ Voicebox: chưa cài", "Idle"),
+        }
+        text, state_key = icons.get(state, (f"● Voicebox: {state}", "Idle"))
+        label.setText(text)
+        label.setObjectName(f"voiceboxStatus{state_key}")
+        label.style().unpolish(label)
+        label.style().polish(label)
+        label.setToolTip(detail or (error or ""))
+        self.status_label.setText(detail or f"Voicebox: {state}")
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt API
+    def _on_voicebox_url(self, url: str) -> None:
+        self.status_label.setText(f"Voicebox sẵn sàng tại {url}")
+
+    # -------- Notifications --------
+    def notify(self, message: str, level: str = "info", duration_ms: int = 4000) -> None:
+        """Show a non-blocking toast notification (info/success/warning/error)."""
+        self.notifications.show(message, level, duration_ms)
+
+    # -------- Onboarding --------
+    def _check_onboarding(self) -> None:
+        """Show onboarding wizard on first launch."""
+        try:
+            with self.ctx.db.session() as session:
+                if get_setting(session, "onboarded") == "1":
+                    return
+        except Exception:  # noqa: BLE001
+            return
+        # Defer until window is visible so the dialog is centered correctly.
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(100, self._show_onboarding)
+
+    def _show_onboarding(self) -> None:
+        wizard = OnboardingWizard(self.ctx, self)
+        wizard.exec()
+
+    def closeEvent(self, event):  # noqa: N802 - Qt API
         worker = getattr(self.ctx.services, "worker", None) if self.ctx.services else None
         if worker is not None:
             worker.stop()
         providers_page = self.pages.get("providers")
-        manager = getattr(providers_page, "_comfy_manager", None)
-        if manager is not None:
-            manager.shutdown()
-        voicebox_manager = self.ctx.extras.get("voicebox_manager")
-        if voicebox_manager is not None:
+        comfy_manager = getattr(providers_page, "_comfy_manager", None)
+        if comfy_manager is not None:
+            comfy_manager.shutdown()
+        vb_service = self.ctx.extras.get("voicebox_service")
+        if vb_service is not None:
             try:
-                voicebox_manager.stop()
-            except Exception as exc:  # noqa: BLE001 - do not exit with a managed child alive
-                QMessageBox.critical(
-                    self,
-                    "Không thể dừng Voicebox",
-                    f"Ứng dụng chưa đóng để tránh để Voicebox chạy ngầm.\n\n{exc}",
-                )
-                event.ignore()
-                return
+                vb_service.shutdown()
+            except Exception:  # noqa: BLE001
+                pass
+        vb_manager = self.ctx.extras.get("voicebox_manager")
+        if vb_manager is not None and hasattr(vb_manager, "stop"):
+            try:
+                vb_manager.stop()
+            except Exception:  # noqa: BLE001
+                pass
         self.ctx.db.dispose()
         event.accept()

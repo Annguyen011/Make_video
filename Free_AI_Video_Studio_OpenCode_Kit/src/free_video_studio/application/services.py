@@ -19,6 +19,7 @@ from .handoff import HandoffService
 from .project_service import ProjectService
 from .queue import QueueService
 from .voice_service import VoiceService
+from .voicebox_service import VoiceboxService
 from .worker import TaskWorker
 
 
@@ -37,6 +38,7 @@ class Services:
     projects: ProjectService
     batch: BatchService
     worker: TaskWorker
+    voicebox: VoiceboxService
     reload_engine: Callable[[str], None] | None = None
     reload_speech: Callable[..., None] | None = None
 
@@ -83,6 +85,13 @@ def build_services(config: AppConfig, layout: WorkspaceLayout, db: Database) -> 
     export = ExportService(db, layout, config, assets)
     projects = ProjectService(db, layout, queue, providers, assets, config)
     batch = BatchService(db, layout, queue, providers, assets, config)
+    # Parse port from voicebox_url (default 17493).
+    _vb_port = 17493
+    try:
+        _vb_port = int(str(config.voicebox_url).rsplit(":", 1)[-1])
+    except (ValueError, AttributeError):
+        pass
+    voicebox = VoiceboxService(layout.root / "tools" / "voicebox", port=_vb_port)
     worker = TaskWorker(
         db=db,
         queue=queue,
@@ -109,6 +118,7 @@ def build_services(config: AppConfig, layout: WorkspaceLayout, db: Database) -> 
         projects=projects,
         batch=batch,
         worker=worker,
+        voicebox=voicebox,
         reload_engine=reload_engine,
         reload_speech=reload_speech,
     )

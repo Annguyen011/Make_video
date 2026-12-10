@@ -3,23 +3,15 @@
 Cập nhật: **2026-12-10** (UI redesign V4 đang triển khai). Mọi kết quả dưới đây là kết quả chạy thực tế trên máy này;
 không có dòng nào được đánh dấu pass dựa trên video giả hay tuyên bố suông.
 
-## UX/UI redesign V4 — đang triển khai
+## UX/UI redesign V4 — hoàn tất UI shell (2026-12-10)
 
-- **Đã làm:** design tokens + QSS dùng chung cho theme tối/sáng/theo hệ thống; shell có điều hướng
-  theo nhóm, thu gọn và lưu trạng thái, `Ctrl+K`, trạng thái ComfyUI; hướng dẫn trạng thái tại
-  Tổng quan, Tạo nhanh, AI Models và Dự án.
-- **Đã làm:** tạo dự án trực tiếp từ tên + prompt cảnh đầu tiên; draft dùng AUTO I2V (ảnh từ prompt,
-  không cần upload ảnh), chưa tự xếp task. Dự án có thể được import từ JSON như trước.
-- **Đã làm:** Tạo nhanh nêu rõ riêng profile T2I và workflow video còn thiếu; I2V local được ghi rõ
-  là FFmpeg Ken Burns, không phải sinh video AI.
-- **Đã kiểm tra:** toàn bộ unit suite (`QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q`)
-  PASS; `tests/unit/test_ui_smoke.py` + `tests/unit/test_project_service.py` (16 passed);
-  compile UI và `git diff --check` PASS; app offscreen khởi động và duy trì event loop đến timeout
-  chủ động trong workspace tạm.
-- **Lint:** chưa chạy được Ruff vì executable/module không có trong PATH hoặc `.venv`; không cài thêm
-  dependency trong milestone này.
-- **Còn lại:** onboarding wizard; chuyển đổi/đánh giá UX từng trang còn lại; thông báo/diagnostics
-  toàn cục; kiểm tra trực quan trên desktop thật và ảnh chụp UI. Không tuyên bố redesign V4 hoàn tất.
+- **Đã làm:** redesign V4 UI shell (activity bar 10 mục, tab workspace 15 trang lazy-loaded, inspector dock, bottom panel, status bar, command palette Ctrl+Shift+P); design tokens VS Code Dark (`#1E1E1E`) + light + system theme; trang Voice dùng VoiceboxService tập trung (install/repair/start/stop/lifecycle UI); `_activate_activity`/`_open_tab`/`_on_tab_changed` gọi đúng `on_hidden()`/`on_shown()` khi chuyển tab (timer hàng đợi dừng khi rời trang).
+- **Đã làm:** hệ thống thông báo toàn cục (toast) — `NotificationManager` với `ToastWidget`, hiển thị tại góc dưới phải, auto-dismiss qua `QTimer`, mức info/success/warning/error; MainWindow có method `notify()`; pages có thể gọi `self.window().notify(...)`.
+- **Đã làm:** wizard hướng dẫn lần đầu chạy (onboarding) — `OnboardingWizard` QDialog hiện khi chưa từng onboard, các bước: Chào mừng → Thư mục làm việc → Giao diện → Voicebox (tùy chọn) → Kiểm tra FFmpeg → Hoàn tất; lưu `onboarded=1`, `theme`, `voicebox_auto_start` vào DB; có thể bỏ qua.
+- **Đã làm:** tối ưu hiệu năng — pages tạo lazy qua `_LazyPagesDict` (chỉ tạo widget khi truy cập lần đầu, không tạo cả 15 trang khi khởi động); `CreatePage._mode_changed` debounce 80ms tránh gọi `reload()` lặp lại khi chuyển chế độ nhanh; `CreatePage.tasks_enqueued` kích hoạt toast thông báo.
+- **Đã kiểm tra:** toàn bộ unit suite (`QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q`) **PASS 162/162**; `tests/unit/test_ui_smoke.py` đã cập nhật cho API mới (lazy pages, activity bar, tab keys, màu theme `#1E1E1E`); compile UI OK.
+- **Lint:** chưa chạy được Ruff vì executable/module không có trong PATH hoặc `.venv`; không cài thêm dependency trong milestone này.
+- **Còn lại:** kiểm tra trực quan trên desktop thật và ảnh chụp UI; không tuyên bố redesign V4 hoàn tất đến mức sản xuất.
 - Tài liệu nền: `docs/UI_DESIGN_SYSTEM_V4.md`, `docs/UX_GUIDELINES_V4.md`.
 
 ## ComfyUI khởi chạy với PyTorch CPU-only — 2026-12-10

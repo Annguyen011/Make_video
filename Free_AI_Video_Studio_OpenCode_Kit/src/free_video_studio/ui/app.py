@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from ..application.services import build_services
@@ -46,6 +47,10 @@ def build_context(config: AppConfig) -> AppContext:
         if getattr(services, "reload_speech", None):
             services.reload_speech(url)
     ctx.extras["reload_speech"] = _reload_speech
+    # Expose the centralized Voicebox service to all pages.
+    ctx.extras["voicebox_service"] = services.voicebox
+    # Backward-compat key used by tests and older code paths.
+    ctx.extras["voicebox_manager"] = services.voicebox.manager
     return ctx
 
 
@@ -61,4 +66,12 @@ def run_app(config: AppConfig | None = None) -> int:
     ctx.extras["apply_theme"] = lambda selected: apply_theme(app, selected)
     window = MainWindow(ctx)
     window.show()
+
+    # Auto-start Voicebox after the UI is visible (non-blocking).
+    def _start_voicebox() -> None:
+        vb = ctx.extras.get("voicebox_service")
+        if vb is not None:
+            vb.auto_start()
+
+    QTimer.singleShot(0, _start_voicebox)
     return app.exec()

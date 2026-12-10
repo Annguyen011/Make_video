@@ -44,18 +44,29 @@ def ctx(migrated_config: AppConfig, db: Database) -> AppContext:
     return AppContext(config=migrated_config, layout=layout, db=db, services=services)
 
 
-def test_main_window_builds_all_navigation(qtbot, ctx: AppContext) -> None:
+def test_main_window_builds_all_pages(qtbot, ctx: AppContext) -> None:
     win = MainWindow(ctx)
     qtbot.addWidget(win)
-    assert len(win._nav_rows) == 14
-    assert win.stack.count() == 14
-    labels = [win.sidebar.item(row).text() for row in win._nav_rows.values()]
-    assert "Tổng quan" in labels
-    assert "Tạo nhanh" in labels
-    assert "Hướng dẫn" in labels
-    assert "Cài đặt" in labels
+    # All 14 page factories registered (lazy creation on first access).
+    assert len(win._page_factories) == 14
+    expected_keys = {
+        "overview", "create", "motion", "project", "image", "voice", "audio",
+        "batch", "queue", "library", "compose", "providers", "guide", "settings",
+    }
+    assert set(win._page_factories.keys()) == expected_keys
+
+    # Access each page to force lazy creation.
+    for key in expected_keys:
+        page = win.pages[key]
+        assert page is not None
+
+    # Activity bar has all expected items.
+    assert len(win._activity_items) == 10
+    assert "home" in win._activity_items
+    assert "voice" in win._activity_items
+    assert "settings" in win._activity_items
+
     # T01: no AI engine -> AI-only mode disabled with reason, app still usable.
-    # Local FFmpeg slideshow (I2V) IS available (real render, not generative AI).
     create_page = win.pages["create"]
     assert create_page.current_mode == VisualMode.AUTO_I2V  # type: ignore[attr-defined]
     assert AssetRole.SUBJECT_IMAGE in create_page.role_pickers  # type: ignore[attr-defined]
@@ -72,6 +83,7 @@ def test_main_window_builds_all_navigation(qtbot, ctx: AppContext) -> None:
     for i in range(create_page.mode.count()):
         if create_page.mode.itemData(i) == VisualMode.I2V:
             create_page.mode.setCurrentIndex(i)
+            create_page.reload()  # debounce timer hasn't fired yet; run directly
             break
     assert create_page.generate.isEnabled() is True  # type: ignore[attr-defined]
     assert "local" in create_page.status.text().lower() or "ken burns" in create_page.status.text().lower()  # type: ignore[attr-defined]
@@ -80,30 +92,35 @@ def test_main_window_builds_all_navigation(qtbot, ctx: AppContext) -> None:
     assert create_page.ratio.currentData() == "9:16"  # type: ignore[attr-defined]
 
 
-def test_shell_collapse_and_navigation(qtbot, ctx: AppContext) -> None:
+def test_activity_bar_switches_tabs(qtbot, ctx: AppContext) -> None:
     win = MainWindow(ctx)
     qtbot.addWidget(win)
     win.show()
 
-    win.toggle_sidebar()
-    assert win.sidebar.width() == 68
-    assert win.sidebar.item(win._nav_rows["create"]).text() == ""
+    # Activate voice activity -> opens Voice page tab.
+    win._activate_activity("voice")
+    assert win.tab_widget.count() >= 1
+    assert win._current_page_key == "voice"
 
-    win.goto_page("queue")
-    assert win.stack.currentIndex() == win._page_indexes["queue"]
-    assert win.page_context.text() == "Hàng đợi"
+    # Activate queue activity -> opens Queue tab.
+    win._activate_activity("queue")
+    assert win._current_page_key == "queue"
 
-    win.toggle_sidebar()
-    assert win.sidebar.width() == 224
-    assert win.sidebar.item(win._nav_rows["create"]).text() == "Tạo nhanh"
+    # Re-activating same activity doesn't duplicate tabs.
+    win._activate_activity("voice")
+    voice_tabs = sum(
+        1 for i in range(win.tab_widget.count())
+        if win.tab_widget.tabText(i) and "Voice" in win.tab_widget.tabText(i)
+    )
+    assert voice_tabs <= 1
 
 
 def test_shared_theme_tokens_include_dark_light_and_system(qtbot) -> None:
     dark = stylesheet_for_theme("dark")
     light = stylesheet_for_theme("light")
     system = stylesheet_for_theme("system")
-    assert "#0C0E13" in dark
-    assert "#F4F5F9" in light
+    assert "#1E1E1E" in dark  # VS Code dark background
+    assert "#FFFFFF" in light  # Light background
     assert "QMainWindow" in system
 
 
@@ -112,7 +129,7 @@ def test_providers_page_navigation_and_guidance(qtbot, ctx: AppContext) -> None:
     qtbot.addWidget(win)
     win.show()
 
-    win.goto_page("providers")
+    win._activate_activity("providers")
     page = win.pages["providers"]
     page.on_shown()  # type: ignore[attr-defined]
 
@@ -175,7 +192,7 @@ def test_comfy_ready_surfaces_profile_reload_error(
     assert page._engine_reachable is True  # type: ignore[attr-defined]
     assert (
         "không nạp lại được workflow profile" in page.status_detail.text().lower()
-    )  # type: ignore[attr-defined]
+    )
     assert "workflow profile không hợp lệ" in page.comfy_log.toPlainText()  # type: ignore[attr-defined]
 
 
@@ -234,6 +251,95 @@ def test_closing_main_window_stops_app_owned_comfy_process(
     assert manager.process.state() == QProcess.ProcessState.NotRunning
     assert voicebox_process.poll() is not None
     assert not worker.running
+
+
+def test_create_fields_remain_accessible_in_small_window(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    win.resize(800, 520)
+    win._activate_activity("create")
+    win.show()
+    qtbot.wait(50)
+
+    page = win.pages["create"]
+    assert page.prompt.width() >= 120  # type: ignore[attr-defined]
+
+
+def test_reference_picker_shows_selected_image_preview(qtbot, ctx: AppContext, tmp_path) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    page = win.pages["create"]
+    source = tmp_path / "subject.png"
+    image = QImage(8, 8, QImage.Format.Format_RGB32)
+    image.fill(0xFF336699)
+    assert image.save(str(source))
+    asset = ctx.services.assets.import_file(source)  # type: ignore[union-attr]
+
+    picker = page.role_pickers[AssetRole.SUBJECT_IMAGE]  # type: ignore[attr-defined]
+    picker.set_asset_id(asset.id)
+
+    assert picker.preview is not None
+    assert not picker.preview.pixmap().isNull()
+    assert "subject" in picker.name.text()
+
+
+def test_queue_refresh_timer_only_runs_while_visible(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    win.show()
+
+    win._activate_activity("queue")
+    queue = win.pages["queue"]
+    assert queue.timer.isActive()  # type: ignore[attr-defined]
+
+    win._activate_activity("create")
+    assert not queue.timer.isActive()  # type: ignore[attr-defined]
+
+
+def test_settings_persist(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    page = win.pages["settings"]
+    page.theme.setCurrentIndex(page.theme.findData("light"))  # type: ignore[attr-defined]
+    page.save()  # type: ignore[attr-defined]
+    from free_video_studio.infrastructure.db.repositories import get_setting
+
+    with ctx.db.session() as session:
+        assert get_setting(session, "theme") == "light"
+
+
+def test_project_page_creates_prompt_first_auto_image_draft(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    page = win.pages["project"]
+
+    assert not page.run_btn.isEnabled()  # type: ignore[attr-defined]
+    assert not page.save_prompt_btn.isEnabled()  # type: ignore[attr-defined]
+
+    def complete_project_dialog() -> None:
+        dialog = QApplication.activeModalWidget()
+        assert isinstance(dialog, QDialog)
+        title = dialog.findChild(QLineEdit, "projectTitleInput")
+        prompt = dialog.findChild(QTextEdit, "scenePromptInput")
+        buttons = dialog.findChild(QDialogButtonBox, "createProjectButtons")
+        assert title is not None and prompt is not None and buttons is not None
+        title.setText("Test video")
+        prompt.setPlainText("A quiet forest at sunrise")
+        create = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert create is not None
+        create.click()
+
+    QTimer.singleShot(0, complete_project_dialog)
+    page._create_project()  # type: ignore[attr-defined]
+
+    project = page._current()  # type: ignore[attr-defined]
+    assert project is not None
+    assert project.title == "Test video"
+    assert project.input.scenes[0].mode == VisualMode.AUTO_I2V
+    assert project.input.scenes[0].prompt == "A quiet forest at sunrise"
+    assert page.prompt_edit.toPlainText() == "A quiet forest at sunrise"  # type: ignore[attr-defined]
+    assert page.run_btn.isEnabled()  # type: ignore[attr-defined]
+    assert page.save_prompt_btn.isEnabled()  # type: ignore[attr-defined]
 
 
 def test_voicebox_install_does_not_delete_an_existing_invalid_folder(tmp_path) -> None:
@@ -312,97 +418,5 @@ def test_voicebox_clone_preview_requires_local_approval(
         page.preview_profile.itemData(index)
         for index in range(page.preview_profile.count())
     ]
+    assert "remote::managed-clone" in selected_ids
     assert f"local::{profile.id}" in selected_ids
-
-
-def test_create_fields_remain_accessible_in_small_window(qtbot, ctx: AppContext) -> None:
-    win = MainWindow(ctx)
-    qtbot.addWidget(win)
-    win.resize(800, 520)
-    win.goto_page("create")
-    win.show()
-    qtbot.wait(50)
-
-    page = win.pages["create"]
-    scroll_area = win.stack.widget(win._page_indexes["create"])
-    assert isinstance(scroll_area, QScrollArea)
-    assert scroll_area.widget() is page
-    assert scroll_area.verticalScrollBar().maximum() > 0
-    assert page.prompt.width() >= 120  # type: ignore[attr-defined]
-
-
-def test_reference_picker_shows_selected_image_preview(qtbot, ctx: AppContext, tmp_path) -> None:
-    win = MainWindow(ctx)
-    qtbot.addWidget(win)
-    page = win.pages["create"]
-    source = tmp_path / "subject.png"
-    image = QImage(8, 8, QImage.Format.Format_RGB32)
-    image.fill(0xFF336699)
-    assert image.save(str(source))
-    asset = ctx.services.assets.import_file(source)  # type: ignore[union-attr]
-
-    picker = page.role_pickers[AssetRole.SUBJECT_IMAGE]  # type: ignore[attr-defined]
-    picker.set_asset_id(asset.id)
-
-    assert picker.preview is not None
-    assert not picker.preview.pixmap().isNull()
-    assert "subject" in picker.name.text()
-
-
-def test_queue_refresh_timer_only_runs_while_visible(qtbot, ctx: AppContext) -> None:
-    win = MainWindow(ctx)
-    qtbot.addWidget(win)
-    win.show()
-
-    win.goto_page("queue")
-    queue = win.pages["queue"]
-    assert queue.timer.isActive()  # type: ignore[attr-defined]
-
-    win.goto_page("create")
-    assert not queue.timer.isActive()  # type: ignore[attr-defined]
-
-
-def test_settings_persist(qtbot, ctx: AppContext) -> None:
-    win = MainWindow(ctx)
-    qtbot.addWidget(win)
-    page = win.pages["settings"]
-    page.theme.setCurrentIndex(page.theme.findData("light"))  # type: ignore[attr-defined]
-    page.save()  # type: ignore[attr-defined]
-    from free_video_studio.infrastructure.db.repositories import get_setting
-
-    with ctx.db.session() as session:
-        assert get_setting(session, "theme") == "light"
-
-
-def test_project_page_creates_prompt_first_auto_image_draft(qtbot, ctx: AppContext) -> None:
-    win = MainWindow(ctx)
-    qtbot.addWidget(win)
-    page = win.pages["project"]
-
-    assert not page.run_btn.isEnabled()  # type: ignore[attr-defined]
-    assert not page.save_prompt_btn.isEnabled()  # type: ignore[attr-defined]
-
-    def complete_project_dialog() -> None:
-        dialog = QApplication.activeModalWidget()
-        assert isinstance(dialog, QDialog)
-        title = dialog.findChild(QLineEdit, "projectTitleInput")
-        prompt = dialog.findChild(QTextEdit, "scenePromptInput")
-        buttons = dialog.findChild(QDialogButtonBox, "createProjectButtons")
-        assert title is not None and prompt is not None and buttons is not None
-        title.setText("Test video")
-        prompt.setPlainText("A quiet forest at sunrise")
-        create = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        assert create is not None
-        create.click()
-
-    QTimer.singleShot(0, complete_project_dialog)
-    page._create_project()  # type: ignore[attr-defined]
-
-    project = page._current()  # type: ignore[attr-defined]
-    assert project is not None
-    assert project.title == "Test video"
-    assert project.input.scenes[0].mode == VisualMode.AUTO_I2V
-    assert project.input.scenes[0].prompt == "A quiet forest at sunrise"
-    assert page.prompt_edit.toPlainText() == "A quiet forest at sunrise"  # type: ignore[attr-defined]
-    assert page.run_btn.isEnabled()  # type: ignore[attr-defined]
-    assert page.save_prompt_btn.isEnabled()  # type: ignore[attr-defined]

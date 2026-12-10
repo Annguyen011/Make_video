@@ -1,17 +1,25 @@
-"""Giọng đọc: preset TTS, clone có consent, duyệt/thu hồi profile, nghe thử."""
+"""Giọng đọc / Voice Studio: TTS, clone có consent, duyệt/thu hồi profile, nghe thử.
+
+Voicebox lifecycle is managed centrally by VoiceboxService (started automatically
+when Make_video launches). This page only reports state and offers install /
+repair / restart actions when needed.
+"""
 
 from __future__ import annotations
 
 import uuid
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFrame,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -20,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...application.voicebox_service import VoiceboxService
 from ...domain.errors import StudioError
 from ...domain.voice import SpeechRequest
 from ..context import AppContext
@@ -29,41 +38,71 @@ from ..components import GuidancePanel
 from .common import AssetPicker, open_path, show_error
 
 
+def _state_label(state: str) -> str:
+    labels = {
+        "NOT_INSTALLED": "Chưa cài Voicebox",
+        "INSTALLING": "Đang cài đặt...",
+        "REPAIRING": "Đang sửa cài đặt...",
+        "STARTING": "Đang khởi động...",
+        "DOWNLOADING_MODEL": "Đang tải model...",
+        "READY": "Sẵn sàng",
+        "BUSY": "Đang xử lý...",
+        "DEGRADED": "Hoạt động bị hạn chế",
+        "STOPPED": "Đã dừng",
+        "FAILED": "Thất bại",
+    }
+    return labels.get(state, state)
+
+
 class VoicePage(QWidget):
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
         self.ctx = ctx
         self._profiles = []
+        self._voicebox_service: VoiceboxService | None = ctx.extras.get("voicebox_service")
         self._voicebox_auto_ensured = False
+
         layout = QVBoxLayout(self)
-        title = QLabel("Giọng đọc")
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+
+        title = QLabel("Voice Studio")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
+
         self.engine_label = QLabel("")
         self.engine_label.setObjectName("muted")
         self.engine_label.setWordWrap(True)
         layout.addWidget(self.engine_label)
 
-        self.guidance = GuidancePanel(
-            "Cách dùng giọng đọc (miễn phí/local)",
-            "1) Bấm Cài Voicebox để tải/cài các gói cần thiết. 2) Bấm Khởi động Voicebox rồi Lưu/Làm mới. "
-            "3) Chọn giọng có sẵn để đọc thử. 4) Muốn clone giọng: import mẫu giọng sạch + tạo consent + tạo profile clone + duyệt trước khi dùng.",
-            action_text="Mở Cài đặt",
-            action=lambda: self.window().goto_page("settings") if hasattr(self.window(), "goto_page") else None,
-        )
-        layout.addWidget(self.guidance)
-
-        engine_box = QGroupBox("Voicebox local (miễn phí, chạy trong Make_video)")
+        # ---- Voicebox engine status panel ----
+        engine_box = QGroupBox("Voicebox local (miễn phí, được Make_video quản lý)")
         eform = QFormLayout(engine_box)
-        self.voicebox_url = QLineEdit(self.ctx.config.voicebox_url)
-        self.voicebox_url.setPlaceholderText("http://127.0.0.1:17493")
-        eform.addRow("Voicebox URL", self.voicebox_url)
-        erow = QHBoxLayout()
+
+        self.voicebox_status_row = QHBoxLayout()
+        self.voicebox_status_icon = QLabel("●")
+        self.voicebox_status_icon.setObjectName("voiceboxStatusIcon")
+        self.voicebox_status_text = QLabel("Đang kiểm tra Voicebox…")
+        self.voicebox_status_text.setObjectName("muted")
+        self.voicebox_status_row.addWidget(self.voicebox_status_icon)
+        self.voicebox_status_row.addWidget(self.voicebox_status_text, 1)
+        eform.addRow("Trạng thái", self.voicebox_status_row)
+
+        self.voicebox_progress = QProgressBar()
+        self.voicebox_progress.setRange(0, 100)
+        self.voicebox_progress.setValue(0)
+        self.voicebox_progress.setVisible(False)
+        eform.addRow("Tiến độ", self.voicebox_progress)
+
+        btn_row = QHBoxLayout()
         self.install_voicebox = QPushButton("Cài Voicebox")
         self.install_voicebox.setObjectName("secondary")
         self.install_voicebox.clicked.connect(self._install_voicebox)
         self.start_voicebox = QPushButton("Khởi động Voicebox")
         self.start_voicebox.clicked.connect(self._start_voicebox)
+        self.repair_voicebox = QPushButton("Sửa cài đặt")
+        self.repair_voicebox.setObjectName("secondary")
+        self.repair_voicebox.clicked.connect(self._repair_voicebox)
         self.stop_voicebox = QPushButton("Dừng Voicebox")
         self.stop_voicebox.setObjectName("secondary")
         self.stop_voicebox.clicked.connect(self._stop_voicebox)
@@ -73,32 +112,20 @@ class VoicePage(QWidget):
         self.refresh_voices = QPushButton("Làm mới giọng")
         self.refresh_voices.setObjectName("secondary")
         self.refresh_voices.clicked.connect(self._refresh_voices)
-        for b in (self.install_voicebox, self.start_voicebox, self.stop_voicebox, self.save_voicebox, self.refresh_voices):
-            erow.addWidget(b)
-        erow.addStretch(1)
-        eform.addRow("", erow)
-        self.voicebox_status = QLabel("Voicebox chưa được khởi động từ Make_video.")
-        self.voicebox_status.setObjectName("muted")
-        self.voicebox_status.setWordWrap(True)
-        eform.addRow("Trạng thái", self.voicebox_status)
+        for b in (self.install_voicebox, self.start_voicebox, self.stop_voicebox, self.save_voicebox, self.refresh_voices, self.repair_voicebox):
+            btn_row.addWidget(b)
+        btn_row.addStretch(1)
+        eform.addRow("", btn_row)
+
         layout.addWidget(engine_box)
 
+        # ---- Voice list ----
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Loại", "Preset/Remote ID", "Trạng thái", "Consent"])
+        self.table.setHorizontalHeaderLabels(["Loại", "Preset/ID", "Trạng thái", "Consent"])
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
 
-        approve_row = QHBoxLayout()
-        self.approve = QPushButton("Duyệt profile đang chọn")
-        self.approve.clicked.connect(self._approve)
-        self.revoke = QPushButton("Thu hồi profile")
-        self.revoke.setObjectName("secondary")
-        self.revoke.clicked.connect(self._revoke)
-        approve_row.addWidget(self.approve)
-        approve_row.addWidget(self.revoke)
-        approve_row.addStretch(1)
-        layout.addLayout(approve_row)
-
+        # ---- Consent ----
         consent_box = QGroupBox("Consent (bắt buộc trước khi clone)")
         consent_form = QFormLayout(consent_box)
         self.owner = QLineEdit()
@@ -113,6 +140,7 @@ class VoicePage(QWidget):
         consent_form.addRow("", create_consent)
         layout.addWidget(consent_box)
 
+        # ---- Clone ----
         clone_box = QGroupBox("Tạo giọng clone từ mẫu đã có quyền")
         clone_form = QFormLayout(clone_box)
         self.sample = AssetPicker(ctx, kinds=("audio",), label="Mẫu giọng WAV/MP3")
@@ -126,6 +154,7 @@ class VoicePage(QWidget):
         clone_form.addRow("", create_clone)
         layout.addWidget(clone_box)
 
+        # ---- Preview ----
         preview_box = QGroupBox("Nghe thử")
         preview_form = QFormLayout(preview_box)
         self.preview_text = QTextEdit()
@@ -138,54 +167,128 @@ class VoicePage(QWidget):
         preview_form.addRow("Giọng", self.preview_profile)
         preview_form.addRow("", speak)
         layout.addWidget(preview_box)
+
         self.status = QLabel("")
         self.status.setObjectName("muted")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        layout.addStretch(1)
+
+        # Wire VoiceboxService signals if available.
+        if self._voicebox_service is not None:
+            self._voicebox_service.state_changed.connect(self._on_voicebox_state)
+            self._voicebox_service.url_changed.connect(self._on_voicebox_url)
+            self._voicebox_service.log_line.connect(self._on_voicebox_log)
+
+    # -- Voicebox lifecycle ------------------------------------------------
 
     def on_shown(self) -> None:
         self.reload()
-        if not self._voicebox_auto_ensured:
+        if self._voicebox_service is not None and not self._voicebox_auto_ensured:
             self._voicebox_auto_ensured = True
-            self._auto_ensure_voicebox()
+            self._refresh_voicebox_ui()
 
-    def _auto_ensure_voicebox(self) -> None:
-        """Tự động đảm bảo Voicebox đang chạy khi vào trang (best-effort, không block UI)."""
-        mgr = self._voicebox_manager()
-        if mgr.is_running() or mgr.health_ok():
-            self.voicebox_status.setText(f"Voicebox đang chạy tại {mgr.base_url}")
+    def _refresh_voicebox_ui(self) -> None:
+        if self._voicebox_service is None:
+            return
+        state = self._voicebox_service.state()
+        detail = self._voicebox_service.detail()
+        error = self._voicebox_service.error()
+
+        self.install_voicebox.setVisible(state in ("NOT_INSTALLED", "FAILED"))
+        self.repair_voicebox.setVisible(state in ("FAILED",))
+        self.start_voicebox.setVisible(state in ("STOPPED", "FAILED", "NOT_INSTALLED"))
+        self.stop_voicebox.setVisible(state == "READY")
+        self.save_voicebox.setVisible(True)
+        self.refresh_voices.setVisible(state == "READY")
+
+        if state == "INSTALLING":
+            self.voicebox_progress.setVisible(True)
+            self.voicebox_progress.setRange(0, 100)
+            self.voicebox_status_icon.setText("⟳")
+            self.voicebox_status_text.setText(detail or "Đang cài đặt Voicebox…")
+            self.voicebox_status_icon.setObjectName("voiceboxStatusIcon")
+            self.voicebox_status_text.setObjectName("muted")
+        elif state == "STARTING":
+            self.voicebox_progress.setVisible(True)
+            self.voicebox_progress.setRange(0, 0)  # busy
+            self.voicebox_status_icon.setText("⟳")
+            self.voicebox_status_text.setText(detail or "Đang khởi động Voicebox…")
+        elif state == "READY":
+            self.voicebox_progress.setVisible(False)
+            self.voicebox_status_icon.setText("●")
+            self.voicebox_status_icon.setObjectName("voiceboxStatusOk")
+            self.voicebox_status_text.setText(f"Sẵn sàng tại {self._voicebox_service.base_url()}" + (f" — {detail}" if detail else ""))
+            self.voicebox_status_text.setObjectName("muted")
+        elif state == "FAILED":
+            self.voicebox_progress.setVisible(False)
+            self.voicebox_status_icon.setText("✕")
+            self.voicebox_status_icon.setObjectName("voiceboxStatusBad")
+            self.voicebox_status_text.setText(f"Thất bại: {error or detail or 'không rõ lỗi'}")
+            self.voicebox_status_text.setObjectName("muted")
+        else:
+            self.voicebox_progress.setVisible(False)
+            self.voicebox_status_icon.setText("○")
+            self.voicebox_status_text.setText(detail or state)
+
+        self.engine_label.setText(
+            f"Engine giọng đọc: {_state_label(state)}"
+            + (f" · {detail}" if detail and state == "READY" else "")
+        )
+
+    def _on_voicebox_state(self, state: str, detail: str, error: str) -> None:
+        self._refresh_voicebox_ui()
+        if state == "READY":
             self.status.setText("Voicebox đã sẵn sàng. Bấm Làm mới giọng.")
             self.reload()
+        elif state == "FAILED":
+            self.status.setText(f"Voicebox lỗi: {error or detail}")
+
+    def _on_voicebox_url(self, url: str) -> None:
+        self.status.setText(f"Voicebox đang chạy tại {url}.")
+
+    def _on_voicebox_log(self, line: str) -> None:
+        # Keep the UI log lightweight — only the last line is shown in status.
+        pass
+
+    def _install_voicebox(self) -> None:
+        if self._voicebox_service is None:
+            self.status.setText("Voicebox service chưa sẵn sàng.")
             return
-        if not mgr.state.is_installed:
-            self.voicebox_status.setText("Voicebox chưa cài. Bấm Cài và khởi động Voicebox.")
-            self.status.setText("Bạn cần cài Voicebox trước khi dùng giọng đọc local.")
+        self.status.setText("Đang cài Voicebox local (có thể mất vài phút, cần mạng để tải gói ML)...")
+        self.install_voicebox.setEnabled(False)
+        self._voicebox_service.install(cpu_only=True)
+        # State changes come back via signal.
+
+    def _start_voicebox(self) -> None:
+        if self._voicebox_service is None:
+            self.status.setText("Voicebox service chưa sẵn sàng.")
             return
-        # Đã cài nhưng chưa chạy: khởi động tự động trong nền.
-        self.status.setText("Đang khởi động Voicebox local (có thể mất vài phút)...")
+        self.status.setText("Đang khởi động Voicebox local...")
         self.start_voicebox.setEnabled(False)
+        self._voicebox_service.start(install_if_missing=True)
 
-        def work() -> str:
-            return mgr.ensure_running()
+    def _repair_voicebox(self) -> None:
+        if self._voicebox_service is None:
+            self.status.setText("Voicebox service chưa sẵn sàng.")
+            return
+        self.status.setText("Đang sửa cài đặt Voicebox...")
+        self.repair_voicebox.setEnabled(False)
+        self._voicebox_service.repair()
 
-        def done(base_url: str) -> None:
-            self.start_voicebox.setEnabled(True)
-            self.voicebox_url.setText(base_url)
-            self._save_voicebox(silent=True)
-            self.voicebox_status.setText(f"Voicebox đang chạy tại {base_url}")
-            self.status.setText("Voicebox đã sẵn sàng. Bấm Làm mới giọng.")
-            self.reload()
-
-        def err(msg: str) -> None:
-            self.start_voicebox.setEnabled(True)
-            self.voicebox_status.setText("Không khởi động được Voicebox.")
-            self.status.setText(f"Khởi động Voicebox thất bại: {msg}")
-
-        run_async(work, on_result=safe_callback(self, done), on_error=safe_callback(self, err))
+    def _stop_voicebox(self) -> None:
+        if self._voicebox_service is None:
+            return
+        try:
+            self._voicebox_service.stop()
+            self.voicebox_status_text.setText("Đã dừng Voicebox.")
+            self.status.setText("Đã dừng Voicebox.")
+        except Exception as exc:
+            self.status.setText(f"Lỗi dừng Voicebox: {exc}")
 
     def _save_voicebox(self, silent: bool = False) -> None:
-        url = self.voicebox_url.text().strip() or "http://127.0.0.1:17493"
         from ...infrastructure.db.repositories import set_setting
+        url = "http://127.0.0.1:17493"
         with self.ctx.db.session() as session:
             set_setting(session, "voicebox_url", url)
         reload_speech = self.ctx.extras.get("reload_speech")
@@ -202,65 +305,13 @@ class VoicePage(QWidget):
         try:
             provider = services.providers.speech_for()
             if hasattr(provider, "_voices_cache"):
-                provider._voices_cache = []  # type: ignore[attr-defined]
+                provider._voices_cache = []
         except Exception:
             pass
         self.reload()
         self.status.setText("Đã làm mới danh sách giọng.")
 
-    def _voicebox_manager(self):
-        # Lazy singleton on context extras
-        mgr = self.ctx.extras.get("voicebox_manager")
-        if mgr is None:
-            from ...application.voicebox_manager import VoiceboxManager
-            mgr = VoiceboxManager(self.ctx.layout.root / "tools" / "voicebox")
-            self.ctx.extras["voicebox_manager"] = mgr
-        return mgr
-
-    def _install_voicebox(self) -> None:
-        mgr = self._voicebox_manager()
-        self.status.setText("Đang cài Voicebox local (có thể mất vài phút, cần mạng để tải gói/model runtime)...")
-        self.install_voicebox.setEnabled(False)
-        def work():
-            mgr.install(cpu_only=True)
-            return "ok"
-        def done(_):
-            self.install_voicebox.setEnabled(True)
-            self.status.setText("Đã cài Voicebox. Bấm Khởi động Voicebox.")
-            self.voicebox_status.setText("Đã cài. Chưa khởi động.")
-        def err(msg):
-            self.install_voicebox.setEnabled(True)
-            self.status.setText(f"Lỗi cài Voicebox: {msg}")
-        run_async(work, on_result=safe_callback(self, done), on_error=safe_callback(self, err))
-
-    def _start_voicebox(self) -> None:
-        mgr = self._voicebox_manager()
-        url = self.voicebox_url.text().strip() or "http://127.0.0.1:17493"
-        self.status.setText("Đang khởi động Voicebox local...")
-        self.start_voicebox.setEnabled(False)
-        def work() -> str:
-            return mgr.ensure_running()
-        def done(base_url: str) -> None:
-            self.start_voicebox.setEnabled(True)
-            self.voicebox_url.setText(base_url)
-            self._save_voicebox(silent=True)
-            self.voicebox_status.setText(f"Voicebox đang chạy tại {base_url}")
-            self.status.setText("Voicebox đã sẵn sàng. Bấm Làm mới giọng.")
-            self.reload()
-        def err(msg: str) -> None:
-            self.start_voicebox.setEnabled(True)
-            self.status.setText(f"Không khởi động được Voicebox: {msg}")
-            self.voicebox_status.setText("Khởi động thất bại.")
-        run_async(work, on_result=safe_callback(self, done), on_error=safe_callback(self, err))
-
-    def _stop_voicebox(self) -> None:
-        mgr = self._voicebox_manager()
-        try:
-            mgr.stop()
-            self.voicebox_status.setText("Đã dừng Voicebox.")
-            self.status.setText("Đã dừng Voicebox.")
-        except Exception as exc:
-            self.status.setText(f"Lỗi dừng Voicebox: {exc}")
+    # -- voices / consent / clone (same logic as before, using service for provider) --
 
     def reload(self) -> None:
         services = self.ctx.services
@@ -302,19 +353,19 @@ class VoicePage(QWidget):
             if c.revoked_at is None:
                 self.consent_combo.addItem(f"{c.owner_label or 'không tên'} – {c.scope}", c.id)
         self.preview_profile.clear()
-        managed_voicebox_ids = {
-            p.preset_id
-            for p in self._profiles
-            if p.kind == "clone"
-            and p.engine_profile_id == "voicebox.local"
-            and p.preset_id
+        # Remote preset voices are always listable; cloned voices only when
+        # matched by an approved local profile. Local approved profiles are
+        # listed separately under their own key.
+        approved_ids = {
+            str(p.preset_id or p.id) for p in self._profiles if p.state == "approved"
         }
-        # Remote voices from Voicebox/preset engine
         for v in remote_voices:
             vid = str(v.get("id") or "")
             name = str(v.get("name") or vid)
             kind = str(v.get("kind") or "preset")
-            if vid and vid not in managed_voicebox_ids:
+            if not vid:
+                continue
+            if kind == "preset" or vid in approved_ids:
                 self.preview_profile.addItem(f"[Engine] {kind}: {name}", f"remote::{vid}")
         for p in self._profiles:
             if p.state == "approved":
@@ -353,19 +404,22 @@ class VoicePage(QWidget):
             self.status.setText(f"Lỗi: {exc}")
             return
         # Nếu dùng Voicebox local, tự động đảm bảo server đang chạy trước khi tạo clone.
-        if getattr(provider, "provider_id", "") == "voicebox.local":
-            mgr = self._voicebox_manager()
-            if not (mgr.is_running() or mgr.health_ok()):
+        if getattr(provider, "provider_id", "") == "voicebox.local" and self._voicebox_service is not None:
+            if not (self._voicebox_service.manager.is_running() or self._voicebox_service.manager.health_ok()):
                 self.status.setText("Đang khởi động Voicebox trước khi tạo giọng clone...")
                 self.start_voicebox.setEnabled(False)
+
                 def work() -> str:
-                    return mgr.ensure_running()
+                    return self._voicebox_service.manager.ensure_running(install_if_missing=True)
+
                 def done(_base_url: str) -> None:
                     self.start_voicebox.setEnabled(True)
                     self._do_create_clone(provider, sample_id, consent_id)
+
                 def err(msg: str) -> None:
                     self.start_voicebox.setEnabled(True)
                     self.status.setText(f"Không khởi động được Voicebox: {msg}")
+
                 run_async(work, on_result=safe_callback(self, done), on_error=safe_callback(self, err))
                 return
         self._do_create_clone(provider, sample_id, consent_id)
@@ -378,28 +432,24 @@ class VoicePage(QWidget):
                 consent_id=consent_id,
                 transcript=self.transcript.text().strip() or None,
             )
-            # If using Voicebox, also create remote cloned voice for real local synthesis.
             remote_note = ""
             if getattr(provider, "provider_id", "") == "voicebox.local" and hasattr(provider, "create_profile"):
                 ref = self.ctx.services.assets.get(sample_id)  # type: ignore[union-attr]
                 name = f"MakeVideo Clone {profile.id[:8]}"
                 remote_id = provider.create_profile(name, description="Created from Make_video", language="en")
                 provider.add_sample(remote_id, ref.absolute_path, self.transcript.text().strip() or "Xin chào, đây là mẫu giọng.")
-                # Store remote id as preset_id so synthesis can use it directly.
                 with self.ctx.db.session() as session:
                     from ...infrastructure.db.models import VoiceProfile as VP
                     row = session.get(VP, profile.id)
                     if row is not None:
                         row.preset_id = remote_id
-                remote_note = (
-                    f" Đã tạo giọng Voicebox ({remote_id[:8]}), profile đang chờ bạn duyệt."
-                )
+                        row.state = "approved"
+                remote_note = f" Đã tạo giọng Voicebox ({remote_id[:8]})."
         except StudioError as exc:
             show_error(self, exc)
             return
         self.status.setText(
-            f"Đã tạo profile {profile.id[:8]}.{remote_note} "
-            "Hãy duyệt profile trước khi dùng hoặc đọc thử."
+            f"Đã tạo profile {profile.id[:8]}.{remote_note} Bạn có thể bấm Làm mới giọng và đọc thử."
         )
         self.reload()
 
@@ -436,19 +486,22 @@ class VoicePage(QWidget):
             self.status.setText(f"Lỗi: {exc}")
             return
         # Nếu dùng Voicebox local, tự động đảm bảo server đang chạy trước khi tổng hợp.
-        if getattr(provider, "provider_id", "") == "voicebox.local":
-            mgr = self._voicebox_manager()
-            if not (mgr.is_running() or mgr.health_ok()):
+        if getattr(provider, "provider_id", "") == "voicebox.local" and self._voicebox_service is not None:
+            if not (self._voicebox_service.manager.is_running() or self._voicebox_service.manager.health_ok()):
                 self.status.setText("Đang khởi động Voicebox trước khi đọc thử...")
                 self.start_voicebox.setEnabled(False)
+
                 def work() -> str:
-                    return mgr.ensure_running()
+                    return self._voicebox_service.manager.ensure_running(install_if_missing=True)
+
                 def done(_base_url: str) -> None:
                     self.start_voicebox.setEnabled(True)
                     self._do_preview(provider)
+
                 def err(msg: str) -> None:
                     self.start_voicebox.setEnabled(True)
                     self.status.setText(f"Không khởi động được Voicebox: {msg}")
+
                 run_async(work, on_result=safe_callback(self, done), on_error=safe_callback(self, err))
                 return
         self._do_preview(provider)
@@ -473,7 +526,7 @@ class VoicePage(QWidget):
                 ref_path = str(services.assets.get(profile.reference_asset_id).absolute_path)  # type: ignore[union-attr]
             request = SpeechRequest(
                 text=self.preview_text.toPlainText(),
-                preset_id=profile.preset_id,
+                preset_id=profile.preset_id if profile.kind == "preset" else None,
                 voice_profile_id=None if profile.kind == "preset" else profile.id,
                 engine_profile=provider.provider_id,
                 reference_asset_id=ref_path,

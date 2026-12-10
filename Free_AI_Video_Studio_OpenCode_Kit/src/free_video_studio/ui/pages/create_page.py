@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 
 from pydantic import ValidationError
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -77,6 +77,9 @@ class CreatePage(QWidget):
         self.lock_mode = lock_mode
         self.role_pickers: dict[AssetRole, AssetPicker] = {}
         self._variants: list[SceneInput] = []
+        self._reload_timer = QTimer(self)
+        self._reload_timer.setSingleShot(True)
+        self._reload_timer.timeout.connect(self.reload)
         layout = QVBoxLayout(self)
         head = QLabel(title)
         head.setObjectName("pageTitle")
@@ -319,7 +322,8 @@ class CreatePage(QWidget):
         self._rebuild_roles()
 
     def _mode_changed(self) -> None:
-        self.reload()
+        # Debounce reload to avoid repeated provider lookups on rapid mode switches.
+        self._reload_timer.start(80)
 
     def _open_providers(self) -> None:
         window = self.window()
