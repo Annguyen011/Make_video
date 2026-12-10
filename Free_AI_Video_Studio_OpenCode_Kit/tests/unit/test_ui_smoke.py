@@ -17,7 +17,7 @@ from free_video_studio.ui.main_window import MainWindow
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QProcess, QThreadPool, QTimer  # noqa: E402
+from PySide6.QtCore import QProcess, QSize, QThreadPool, QTimer  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
@@ -113,6 +113,48 @@ def test_activity_bar_switches_tabs(qtbot, ctx: AppContext) -> None:
         if win.tab_widget.tabText(i) and "Voice" in win.tab_widget.tabText(i)
     )
     assert voice_tabs <= 1
+
+
+def test_activity_icons_have_contrast_and_scale_with_window(qtbot, ctx: AppContext) -> None:
+    win = MainWindow(ctx)
+    qtbot.addWidget(win)
+    win.resize(1600, 1000)
+    win.show()
+    qtbot.wait(30)
+
+    active = win._activity_items["home"]
+    inactive = win._activity_items["videocam"]
+    large_icon_size = inactive.iconSize()
+    active_image = active.icon().pixmap(active.iconSize()).toImage()
+    inactive_image = inactive.icon().pixmap(inactive.iconSize()).toImage()
+    active_pixels = [
+        active_image.pixelColor(x, y)
+        for y in range(active_image.height())
+        for x in range(active_image.width())
+        if active_image.pixelColor(x, y).alpha() > 0
+    ]
+    inactive_pixels = [
+        inactive_image.pixelColor(x, y)
+        for y in range(inactive_image.height())
+        for x in range(inactive_image.width())
+        if inactive_image.pixelColor(x, y).alpha() > 0
+    ]
+    assert active_pixels and max(pixel.red() for pixel in active_pixels) > 240
+    assert inactive_pixels and max(pixel.red() for pixel in inactive_pixels) >= 140
+
+    win.resize(1000, 600)
+    qtbot.wait(30)
+    assert inactive.iconSize().width() < large_icon_size.width()
+    assert inactive.iconSize().width() >= 18
+
+    win._apply_theme("light")
+    light_icon = inactive.icon().pixmap(inactive.iconSize()).toImage()
+    assert any(
+        light_icon.pixelColor(x, y).red() == 102
+        and light_icon.pixelColor(x, y).alpha() > 0
+        for y in range(light_icon.height())
+        for x in range(light_icon.width())
+    )
 
 
 def test_shared_theme_tokens_include_dark_light_and_system(qtbot) -> None:

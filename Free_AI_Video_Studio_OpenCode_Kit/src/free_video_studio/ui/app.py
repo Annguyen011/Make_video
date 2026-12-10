@@ -62,9 +62,10 @@ def run_app(config: AppConfig | None = None) -> int:
     ctx = build_context(config)
     with ctx.db.session() as session:
         theme = str(get_setting(session, "theme", "dark"))
+    ctx.extras["theme"] = theme
     apply_theme(app, theme)
-    ctx.extras["apply_theme"] = lambda selected: apply_theme(app, selected)
     window = MainWindow(ctx)
+    ctx.extras["apply_theme"] = window._apply_theme
     window.show()
 
     # Auto-start Voicebox after the UI is visible (non-blocking).

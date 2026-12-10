@@ -119,7 +119,11 @@ class OnboardingWizard(QDialog):
     def _save_and_accept(self) -> None:
         from PySide6.QtWidgets import QApplication
 
-        apply_theme(QApplication.instance(), self._selected_theme)
+        apply = self.ctx.extras.get("apply_theme")
+        if callable(apply):
+            apply(self._selected_theme)
+        else:
+            apply_theme(QApplication.instance(), self._selected_theme)
         with self.ctx.db.session() as session:
             set_setting(session, "onboarded", "1")
             set_setting(session, "theme", self._selected_theme)

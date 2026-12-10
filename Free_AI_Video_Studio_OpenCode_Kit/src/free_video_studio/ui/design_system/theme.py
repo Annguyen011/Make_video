@@ -46,9 +46,9 @@ QToolTip {{
   background: transparent;
   border: none;
   border-radius: 6px;
-  padding: 10px;
-  min-width: 40px;
-  min-height: 40px;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
   color: {t.secondary_text};
 }}
 #activityBarItem:hover {{

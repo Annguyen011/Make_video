@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QByteArray, QRectF, Qt, QSize, QTimer
+from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -30,7 +31,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSplitter,
     QStackedWidget,
-    QStyle,
     QTabWidget,
     QTextEdit,
     QToolBar,
@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 
 from .components import GuidancePanel, NotificationManager, OnboardingWizard
 from .context import AppContext
-from .design_system import apply_theme
+from .design_system import apply_theme, tokens_for
 from .pages.audio_page import AudioPage
 from .pages.batch_page import BatchPage
 from .pages.compose_page import ComposePage
@@ -59,16 +59,16 @@ from .pages.voice_page import VoicePage
 # Activity bar items: (key, icon, tooltip, page_key)
 # ---------------------------------------------------------------------------
 ACTIVITY_BAR_ITEMS = [
-    ("home", QStyle.StandardPixmap.SP_DirHomeIcon, "Tổng quan", "overview"),
-    ("explorer", QStyle.StandardPixmap.SP_DirOpenIcon, "Dự án & tài nguyên", "project"),
-    ("videocam", QStyle.StandardPixmap.SP_MediaPlay, "Tạo video AI", "create"),
-    ("image", QStyle.StandardPixmap.SP_FileDialogContentsView, "Tạo ảnh", "image"),
-    ("voice", QStyle.StandardPixmap.SP_MediaVolume, "Voice Studio", "voice"),
-    ("audio", QStyle.StandardPixmap.SP_MediaVolume, "Âm thanh", "audio"),
-    ("editor", QStyle.StandardPixmap.SP_FileDialogDetailedView, "Ghép video", "compose"),
-    ("assets", QStyle.StandardPixmap.SP_DirIcon, "Thư viện", "library"),
-    ("queue", QStyle.StandardPixmap.SP_DialogApplyButton, "Hàng đợi", "queue"),
-    ("settings", QStyle.StandardPixmap.SP_FileDialogInfoView, "Cài đặt", "settings"),
+    ("home", "M3 10.5 12 3l9 7.5M5.5 9v11h13V9M9 20v-6h6v6", "Tổng quan", "overview"),
+    ("explorer", "M3 6h7l2 2h9v11H3zM3 10h18", "Dự án & tài nguyên", "project"),
+    ("videocam", "M3 6h12v12H3zM15 10l6-3v10l-6-3z", "Tạo video AI", "create"),
+    ("image", "M3 4h18v16H3zM4 17l5-5 4 4 3-3 5 5M8 9h.01", "Tạo ảnh", "image"),
+    ("voice", "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 10v1a6 6 0 0 0 12 0v-1M12 17v4M9 21h6", "Voice Studio", "voice"),
+    ("audio", "M3 12h2l2-6 4 12 4-12 3 6h3", "Âm thanh", "audio"),
+    ("editor", "M3 7l18-4M3 7v14l18-4V3M3 12l18-4M8 6v14M16 4v14", "Ghép video", "compose"),
+    ("assets", "M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z", "Thư viện", "library"),
+    ("queue", "M9 6h12M9 12h12M9 18h12M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2", "Hàng đợi", "queue"),
+    ("settings", "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.2-.1a1.7 1.7 0 0 0-1.8 0l-.2.1h-3.4l-.1-.2a1.7 1.7 0 0 0-1.5-1l-.2-.1-1.7-2.9.1-.2a1.7 1.7 0 0 0 0-1.8l-.1-.2V10l.2-.1a1.7 1.7 0 0 0 1-1.5l.1-.2 2.9-1.7.2.1a1.7 1.7 0 0 0 1.8 0l.2-.1h3.4l.1.2a1.7 1.7 0 0 0 1.5 1l.2.1 1.7 2.9-.1.2a1.7 1.7 0 0 0 0 1.8l.1.2v3.4z", "Cài đặt", "settings"),
 ]
 
 ACTIVITY_TO_PAGE = {item[0]: item[3] for item in ACTIVITY_BAR_ITEMS}
@@ -91,17 +91,49 @@ class _LazyPagesDict(dict):
 class ActivityBarItem(QPushButton):
     """Single clickable icon item in the VS Code activity bar."""
 
-    def __init__(self, key: str, icon, tooltip: str) -> None:
+    def __init__(self, key: str, svg_paths: str, tooltip: str) -> None:
         super().__init__()
         self.key = key
+        self.svg_paths = svg_paths
+        self._inactive_color = "#969696"
+        self._active_color = "#FFFFFF"
+        self._normal_icon = QIcon()
+        self._selected_icon = QIcon()
         self.setCheckable(True)
         self.setAutoExclusive(False)
-        self.setIcon(icon)
-        self.setIconSize(QSize(20, 20))
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
         self.setFixedSize(44, 44)
         self.setObjectName("activityBarItem")
+        self.toggled.connect(self._sync_icon)
+        self.set_icon_colors(self._inactive_color, self._active_color)
+
+    def set_icon_colors(self, inactive: str, active: str) -> None:
+        self._inactive_color = inactive
+        self._active_color = active
+        self._normal_icon = self._render_icon(inactive)
+        self._selected_icon = self._render_icon(active)
+        self._sync_icon(self.isChecked())
+
+    def _render_icon(self, color: str) -> QIcon:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" '
+            'viewBox="0 0 24 24">'
+            f'<path d="{self.svg_paths}" fill="none" stroke="{color}" '
+            'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+            "</svg>"
+        )
+        renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        renderer.render(painter, QRectF(4, 4, 56, 56))
+        painter.end()
+        return QIcon(pixmap)
+
+    def _sync_icon(self, checked: bool) -> None:
+        self.setIcon(self._selected_icon if checked else self._normal_icon)
 
 
 class CommandPalette(QFrame):
@@ -138,6 +170,7 @@ class MainWindow(QMainWindow):
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
         self.ctx = ctx
+        self._theme_name = str(ctx.extras.get("theme", "dark"))
         self.setWindowTitle("Make_video · Free AI Video Studio")
         self.resize(1400, 900)
         self.setMinimumSize(1000, 600)
@@ -172,6 +205,7 @@ class MainWindow(QMainWindow):
         ab_layout = QVBoxLayout(self.activity_bar)
         ab_layout.setContentsMargins(4, 10, 4, 10)
         ab_layout.setSpacing(6)
+        self._activity_layout = ab_layout
 
         top_label = QLabel("MAKE VIDEO")
         top_label.setObjectName("activityBarLabel")
@@ -179,9 +213,8 @@ class MainWindow(QMainWindow):
         top_label.setWordWrap(True)
         ab_layout.addWidget(top_label)
 
-        style = QApplication.style()
-        for key, pixmap, tooltip, _page_key in ACTIVITY_BAR_ITEMS:
-            item = ActivityBarItem(key, style.standardIcon(pixmap), tooltip)
+        for key, svg_paths, tooltip, _page_key in ACTIVITY_BAR_ITEMS:
+            item = ActivityBarItem(key, svg_paths, tooltip)
             item.clicked.connect(lambda checked, k=key: self._activate_activity(k))
             self._activity_items[key] = item
             ab_layout.addWidget(item)
@@ -280,6 +313,8 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.voicebox_status)
 
         self.setCentralWidget(central)
+        self._update_activity_bar_metrics()
+        self._update_activity_icons(self._theme_name)
 
         # ---------- Wire Voicebox service ----------
         vb_service = self.ctx.extras.get("voicebox_service")
@@ -479,11 +514,45 @@ class MainWindow(QMainWindow):
         self.bottom_panel.setVisible(visible)
         self.bottom_panel.setFixedHeight(200 if visible else 0)
 
-    def _set_theme(self, theme: str) -> None:
+    def _apply_theme(self, theme: str) -> None:
         apply_theme(QApplication.instance(), theme)
+        self._theme_name = theme
+        self.ctx.extras["theme"] = theme
+        self._update_activity_icons(theme)
+
+    def _set_theme(self, theme: str) -> None:
+        self._apply_theme(theme)
         with self.ctx.db.session() as session:
             from ..infrastructure.db.repositories import set_setting
             set_setting(session, "theme", theme)
+
+    def _update_activity_icons(self, theme: str) -> None:
+        resolved_theme = theme
+        if theme == "system":
+            resolved_theme = (
+                "light"
+                if QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Light
+                else "dark"
+            )
+        colors = tokens_for(resolved_theme)
+        for item in self._activity_items.values():
+            item.set_icon_colors(colors.secondary_text, "#FFFFFF")
+
+    def _update_activity_bar_metrics(self) -> None:
+        scale = min(self.width() / 1400, self.height() / 900)
+        button_size = max(36, min(52, round(52 * scale)))
+        icon_size = max(18, min(28, round(26 * scale)))
+        spacing = max(3, min(8, round(8 * scale)))
+        self.activity_bar.setFixedWidth(button_size + 16)
+        self._activity_layout.setSpacing(spacing)
+        for item in self._activity_items.values():
+            item.setFixedSize(button_size, button_size)
+            item.setIconSize(QSize(icon_size, icon_size))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        if hasattr(self, "_activity_items"):
+            self._update_activity_bar_metrics()
 
     def _start_voicebox_from_menu(self) -> None:
         vb = self.ctx.extras.get("voicebox_service")
